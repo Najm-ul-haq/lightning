@@ -284,13 +284,15 @@ export interface TelegramDownloadNetwork extends DownloadNetworkBase {
  */
 export type NetworkStatus = 'on' | 'off' | 'offline' | 'unreachable' | 'failed' | 'limit'
 
+export type DownloadNetworkKind = NetworkInterfaceKind | 'phone'
+
 /** A network as one download sees it: whether the user has it on, and how it is doing. */
-interface DownloadNetworkBase {
-  /** A NetworkInterfaceInfo id. */
+export interface DownloadNetworkBase {
+  /** A NetworkInterfaceInfo id or remote device id. */
   id: string
-  /** Its name and kind as the OS last reported them. */
+  /** Its name and kind as the OS or device last reported them. */
   label: string
-  kind: NetworkInterfaceKind
+  kind: DownloadNetworkKind
   /** The user's choice; `status` is what came of it. */
   enabled: boolean
   status: NetworkStatus
@@ -304,6 +306,16 @@ interface DownloadNetworkBase {
 
 export interface HttpDownloadNetwork extends DownloadNetworkBase {
   transfer: 'http'
+  deviceId?: string
+  cellularIp?: string
+  wifiIp?: string
+  verifiedCellular?: boolean
+}
+
+export interface PhoneDownloadNetwork extends HttpDownloadNetwork {
+  kind: 'phone'
+  deviceId: string
+  verifiedCellular: boolean
 }
 
 export interface TorrentDownloadNetwork extends DownloadNetworkBase {
@@ -349,6 +361,11 @@ interface DownloadStateBase {
   seq?: number
 }
 
+export interface PhoneEligibility {
+  eligible: boolean
+  reason?: string
+}
+
 export interface HttpDownloadState extends DownloadStateBase {
   kind: 'http'
   /** The link it was given (see StartHttpDownloadRequest.requestedUrl). */
@@ -362,6 +379,10 @@ export interface HttpDownloadState extends DownloadStateBase {
   /** The disk can't keep up: most streams are waiting for their writes (see concurrency.ts). */
   diskLimited?: boolean
   fromBrowser?: string
+  /** Per-download opt-in to fetch blocks over paired phone's mobile data. */
+  usePhone?: boolean
+  /** Eligibility assessment for phone network participation in this download. */
+  phoneEligibility?: PhoneEligibility
 }
 
 export interface TorrentDownloadState extends DownloadStateBase {
@@ -644,6 +665,8 @@ export interface StartHttpDownloadRequest extends StartDownloadRequestBase {
   /** Streams per network the user picked; left out, the count is decided automatically. */
   streamsPerNetwork?: number
   browser?: BrowserContext
+  /** Optional per-download toggle to enable downloading over phone's mobile data. */
+  usePhone?: boolean
 }
 
 /** The fields of chrome.cookies.Cookie that decide where it's sent. */
@@ -737,4 +760,72 @@ export interface UsenetServerInput {
   username: string
   connections: number
   password?: string
+}
+
+// ---------------------------------------------------------------------------
+// Phone network — shared between desktop UI and Stage 2 backend
+// ---------------------------------------------------------------------------
+
+/** Live snapshot of a paired phone, as the UI shows it. */
+export interface PhoneDeviceInfo {
+  deviceId: string
+  name: string
+  connected: boolean
+  verifiedCellular: boolean
+  /** Why cellular could not be verified, when verifiedCellular is false. */
+  verificationReason?: string
+  cellularIp?: string | null
+  wifiIp?: string | null
+  /** Bytes/s measured over the last block fetch; 0 when idle or disconnected. */
+  speedBytesPerSec: number
+  /** Total bytes the phone has downloaded for this desktop session. */
+  bytesDownloaded: number
+}
+
+/** Returned by phone:start-pairing — what the renderer needs to show the QR. */
+export interface PhonePairingSession {
+  /** PNG data-URL produced from the QR payload. */
+  qrDataUrl: string
+  /** Unix-ms after which the session token expires. */
+  expiresAt: number
+  /** Available local network addresses for pairing. */
+  addresses?: string[]
+  /** Selected local IP address embedded in the QR payload. */
+  selectedAddress?: string
+  /** Raw JSON payload encoded into the QR code (for dev/sim usage). */
+  rawPayload?: string
+}
+
+/** One entry from PhoneSchedulerLogger, forwarded to the renderer via phone:activity. */
+export interface PhoneSchedulerEntry {
+  id: string
+  type:
+    | 'job_assigned'
+    | 'block_completed'
+    | 'block_timeout'
+    | 'phone_disconnected'
+    | 'requeue_block'
+    | 'ineligible'
+    | 'limit_reached'
+    | 'split'
+  timestamp: number
+  deviceId: string
+  blockIndex?: number
+  rangeStart?: number
+  rangeEnd?: number | null
+  bytesReceived?: number
+  durationMs?: number
+  speedBytesPerSec?: number
+  reason?: string
+  details?: Record<string, unknown>
+}
+
+/** Per-device mobile data cap the user may configure. */
+export interface PhoneDataLimit {
+  /** Device ID this limit applies to. */
+  deviceId?: string
+  /** Hard limit in bytes; undefined means no limit. */
+  limitBytes?: number
+  /** Calendar period for data cap reset. */
+  period?: DataLimitPeriod
 }

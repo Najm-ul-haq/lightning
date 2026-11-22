@@ -19,6 +19,18 @@ import type { HttpBlockState, HttpStreamState } from '../../shared/types'
 //            with the most bytes left is halved, for as long as both halves stay over
 //            minSplitBytes.
 //
+// Phone scheduling rules (mobile data safety):
+//   - hedge: Hedges are NEVER assigned to the phone (isPhone / phone:*), and in-flight phone
+//            attempts are never hedged by desktop networks. Racing blocks would waste the user's
+//            mobile data cap on duplicate transfers. If a phone is slow or stuck, its per-block
+//            timeout or disconnect handler releases the block back to the queue cleanly.
+//   - gap:   The phone takes unclaimed gaps like any normal waiting block: gaps represent missing
+//            bytes that nobody is fetching, so no data is duplicated.
+//   - split: The phone can take the back half of a desktop attempt (the desktop attempt truncates
+//            where the split begins, so nothing is fetched twice). However, desktop streams do
+//            not split an in-flight phone attempt to prevent cutting a cellular stream mid-flight
+//            and discarding buffered cellular data.
+//
 // Splits live only in memory, as parts of a block. A block's progress is still its frontier: the
 // bytes from its first one that are in (see blockProgress.ts). A split's bytes count once the
 // frontier reaches them, so saved progress is unchanged, and a pause or a crash only means
@@ -77,6 +89,8 @@ export interface SchedulerPolicy {
   /** The least either half of a split may be; absent, nothing is split. Each part is its own
    * request, so below this the round trip costs more than the split saves. */
   minSplitBytes?: number
+  /** Phone share policy: 'auto' (default: phone competes normally), or a fraction 0..1 (e.g. 0.25 for 25%). */
+  phoneShare?: 'auto' | number
 }
 
 export interface Requester {
@@ -85,6 +99,14 @@ export interface Requester {
   /** How fast this stream fetched its last block, if it has finished one. Without it, a block is
    * only raced once its attempts need hedgeAfterMs more. */
   speedBytesPerSec?: number
+  /** True when this requester runs on a paired phone's mobile data connection. */
+  isPhone?: boolean
+}
+
+/** Returns true if the requester or network represents a remote phone connection. */
+export function isPhoneRequester(who: { networkId?: string; interfaceId?: string; isPhone?: boolean }): boolean {
+  const id = who.networkId ?? who.interfaceId
+  return Boolean(who.isPhone) || Boolean(id && id.startsWith('phone:'))
 }
 
 export interface Work {
@@ -208,6 +230,9 @@ function nextSplit(
     for (const attempt of attempts) {
       if (attempt.abortReason || attempt.writeWaiting || (raced && attempt.kind !== 'split'))
         continue
+      // Do not split an in-flight phone attempt: truncating a cellular connection mid-flight
+      // risks discarding data already transferred over the user's mobile data plan.
+      if (isPhoneRequester(attempt)) continue
       const { startOffset, end, networkReceived } = attempt
       if (startOffset == null || end == null || networkReceived === undefined) continue
       const reached = startOffset + networkReceived
@@ -229,6 +254,9 @@ function nextHedgeTarget(
   now: number,
   policy: SchedulerPolicy
 ): HttpBlockState | undefined {
+  // Mobile data rule: NEVER hedge on the phone. Duplicate racing wastes the user's mobile data.
+  if (isPhoneRequester(who)) return undefined
+
   // Only when everything left is already being fetched, and the disk has room for more writes.
   if (state.diskBehind || state.blocks.some((block) => block.status === 'pending')) return undefined
 
@@ -248,6 +276,8 @@ function nextHedgeTarget(
     const primary = racing.find((attempt) => attempt.kind === 'primary')
     // Nothing to race if every attempt let go: the block goes back to the queue instead.
     if (!primary) continue
+    // Never hedge a block whose primary attempt is on the phone. Racing it wastes cellular bandwidth.
+    if (isPhoneRequester(primary)) continue
     if ((state.hedgesUsed.get(index) ?? 0) >= policy.maxHedgesPerBlock) continue
     // A network that got nothing from this block won't do better on a second try.
     if (state.avoid.get(index) === who.networkId) continue
@@ -297,6 +327,25 @@ export function pickWork(
   now: number,
   policy: SchedulerPolicy
 ): Work | undefined {
+  if (isPhoneRequester(who)) {
+    if (
+      typeof policy.phoneShare === 'number' &&
+      policy.phoneShare >= 0 &&
+      policy.phoneShare < 1
+    ) {
+      if (policy.phoneShare === 0) return undefined
+      let totalCompleted = 0
+      let phoneCompleted = 0
+      for (const block of state.blocks) {
+        totalCompleted += block.bytesDownloaded
+        phoneCompleted += block.bytesByInterface?.[who.networkId] ?? 0
+      }
+      if (totalCompleted > 0 && phoneCompleted / totalCompleted >= policy.phoneShare) {
+        return undefined
+      }
+    }
+
+  }
   const waiting = nextWaitingBlock(state, who.networkId)
   if (waiting) return { kind: 'primary', block: waiting }
   const gap = nextGap(state, who.networkId)

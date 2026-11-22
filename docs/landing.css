@@ -26,7 +26,7 @@ body {
   box-sizing: border-box;
 }
 html {
-  color-scheme: dark;
+  color-scheme: dark light;
   scroll-behavior: smooth;
 }
 a {
@@ -40,7 +40,7 @@ a {
     background-size 0.25s ease;
 }
 .lnk:hover {
-  color: #f36712;
+  color: var(--accent);
   background-size: 100% 1px;
 }
 .navlinks a {
@@ -62,8 +62,8 @@ a {
   height: 2px;
   margin: auto;
   border-radius: 999px;
-  background: #f36712;
-  box-shadow: 0 0 12px rgba(243, 103, 18, 0.72);
+  background: var(--accent);
+  box-shadow: 0 0 12px rgba(203, 166, 247, 0.72);
   content: '';
   opacity: 0;
   transform: scaleX(0.35);
@@ -88,10 +88,10 @@ a {
     color 0.2s;
 }
 .menu-panel .nav-section-link[aria-current='location'] {
-  border-color: rgba(243, 103, 18, 0.2);
-  background: rgba(243, 103, 18, 0.1);
+  border-color: rgba(203, 166, 247, 0.2);
+  background: rgba(203, 166, 247, 0.1);
   color: #fff;
-  box-shadow: inset 3px 0 #f36712;
+  box-shadow: inset 3px 0 var(--accent);
 }
 .btn-primary {
   transition:
@@ -110,7 +110,7 @@ a {
     inset 0 1px 0 rgba(255, 255, 255, 0.28),
     inset 0 -1px 0 rgba(0, 0, 0, 0.18),
     0 1px 2px rgba(0, 0, 0, 0.4),
-    0 10px 30px -12px rgba(243, 103, 18, 0.55);
+    0 10px 30px -12px rgba(203, 166, 247, 0.55);
   transition:
     transform 0.2s ease,
     box-shadow 0.2s ease,
@@ -123,7 +123,7 @@ a {
     inset 0 1px 0 rgba(255, 255, 255, 0.32),
     inset 0 -1px 0 rgba(0, 0, 0, 0.18),
     0 1px 2px rgba(0, 0, 0, 0.4),
-    0 14px 40px -12px rgba(243, 103, 18, 0.7);
+    0 14px 40px -12px rgba(203, 166, 247, 0.7);
 }
 .btn-3d:active {
   transform: translateY(1px);
@@ -186,7 +186,7 @@ a {
   background: rgba(255, 255, 255, 0.03) !important;
 }
 .srow:hover svg:last-child {
-  color: #f36712 !important;
+  color: var(--accent) !important;
 }
 .tile {
   transition:
@@ -194,11 +194,11 @@ a {
     background 0.2s;
 }
 .tile:hover {
-  border-color: rgba(243, 103, 18, 0.45) !important;
-  background: rgba(243, 103, 18, 0.05) !important;
+  border-color: rgba(203, 166, 247, 0.45) !important;
+  background: rgba(203, 166, 247, 0.05) !important;
 }
 .hero-t {
-  background: linear-gradient(180deg, #ffa066 0%, #f36712 70%);
+  background: linear-gradient(180deg, var(--accent-hover) 0%, var(--accent) 70%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -213,7 +213,7 @@ a {
   gap: 6px 16px;
   margin: 0;
   padding: 12px 16px;
-  border-bottom: 1px solid rgba(243, 103, 18, 0.28);
+  border-bottom: 1px solid rgba(203, 166, 247, 0.28);
   background: #160c06;
   color: inherit;
   font-size: 15px;
@@ -227,7 +227,7 @@ a {
 .pill-new {
   padding: 4px 12px;
   border-radius: 999px;
-  background: #f36712;
+  background: var(--accent);
   color: #1a0a02;
   font:
     600 12px 'Geist Mono',
@@ -274,7 +274,7 @@ a {
   background: radial-gradient(
     ellipse 42% 52% at 50% -6%,
     rgba(255, 150, 90, 0.9) 0%,
-    rgba(243, 103, 18, 0.7) 22%,
+    rgba(203, 166, 247, 0.7) 22%,
     rgba(200, 70, 15, 0.38) 48%,
     rgba(140, 40, 8, 0.12) 72%,
     transparent 90%
@@ -403,9 +403,9 @@ a {
 .giant {
   background: linear-gradient(
     180deg,
-    #f36712 0%,
-    rgba(243, 103, 18, 0.4) 45%,
-    rgba(243, 103, 18, 0) 92%
+    var(--accent) 0%,
+    rgba(203, 166, 247, 0.4) 45%,
+    rgba(203, 166, 247, 0) 92%
   );
   -webkit-background-clip: text;
   background-clip: text;
@@ -463,7 +463,7 @@ a {
   opacity: 0.18;
 }
 .area-wifi {
-  fill: rgba(243, 103, 18, 0.62);
+  fill: rgba(203, 166, 247, 0.62);
 }
 .area-usb {
   fill: rgba(200, 200, 206, 0.5);
@@ -523,10 +523,12 @@ a {
 }
 
 :root {
-  color-scheme: dark;
-  --orange: #f36712;
-  --text: #ededef;
-  --muted: #a1a1a8;
+  color-scheme: dark light;
+  --accent: #cba6f7;
+  --accent-hover: #b4befe;
+  --surface: #1e1e2e;
+  --text: #cdd6f4;
+  --muted: #a6adc8;
   font-family: 'Geist', sans-serif;
 }
 html {
@@ -556,7 +558,7 @@ button:focus-visible,
 input:focus-visible,
 summary:focus-visible,
 [tabindex]:focus-visible {
-  outline: 2px solid #ff8a3d;
+  outline: 2px solid var(--accent-hover);
   outline-offset: 5px;
 }
 .skip-link {
@@ -565,7 +567,7 @@ summary:focus-visible,
   left: 8px;
   z-index: 100;
   padding: 12px 18px;
-  background: #f36712;
+  background: var(--accent);
   border-radius: 12px;
   transform: translateY(-150%);
 }
@@ -640,18 +642,18 @@ summary:focus-visible,
   background: #ffffff08;
 }
 #hero-alternates a:hover {
-  border-color: #f36712;
+  border-color: var(--accent);
 }
 .flow-wifi {
-  stroke: #f36712;
+  stroke: var(--accent);
 }
 .flow-usb {
   stroke: #c8c8ce;
 }
 .source-wifi,
 .legend-wifi {
-  fill: #f36712;
-  background: #f36712;
+  fill: var(--accent);
+  background: var(--accent);
 }
 .source-usb,
 .legend-usb {
@@ -660,21 +662,21 @@ summary:focus-visible,
 }
 #wifi-diagram-speed,
 #wifi-speed {
-  color: #ff8a3d;
+  color: var(--accent-hover);
 }
 #usb-diagram-speed,
 #usb-speed {
   color: #ededef;
 }
 #wifi-contribution {
-  background: #f36712 !important;
+  background: var(--accent) !important;
 }
 #usb-contribution {
   background: #c8c8ce !important;
 }
 .wifi-row .n-name > span:first-child {
-  background: #f36712 !important;
-  box-shadow: 0 0 12px rgba(243, 103, 18, 0.65) !important;
+  background: var(--accent) !important;
+  box-shadow: 0 0 12px rgba(203, 166, 247, 0.65) !important;
 }
 .usb-row .n-name > span:first-child {
   background: #c8c8ce !important;
@@ -721,7 +723,7 @@ summary:focus-visible,
 }
 .network-toggle:checked {
   border: 0;
-  background: #f36712;
+  background: var(--accent);
   color: #0a0a0b;
 }
 .network-toggle:checked::after {
@@ -752,8 +754,8 @@ summary:focus-visible,
     border-color 0.2s;
 }
 #demo-motion:hover {
-  border-color: rgba(243, 103, 18, 0.45);
-  background: rgba(243, 103, 18, 0.08);
+  border-color: rgba(203, 166, 247, 0.45);
+  background: rgba(203, 166, 247, 0.08);
 }
 .demo-caption {
   position: relative;
@@ -874,7 +876,7 @@ summary:focus-visible,
   text-wrap: balance;
 }
 .section-heading h2 span {
-  color: #f36712;
+  color: var(--accent);
 }
 .section-heading p {
   font-size: 14px;
@@ -982,8 +984,8 @@ summary:focus-visible,
 .release-meta a:hover,
 .release-warning a:hover,
 .download-dialog-actions a:hover {
-  color: #ff8a3d;
-  text-decoration-color: #ff8a3d;
+  color: var(--accent-hover);
+  text-decoration-color: var(--accent-hover);
   text-underline-offset: 6px;
 }
 .architecture-list {
@@ -1028,7 +1030,7 @@ summary:focus-visible,
   font-size: 15px;
 }
 .asset-link:hover {
-  color: #ff8a3d;
+  color: var(--accent-hover);
 }
 .asset-link small {
   font:
@@ -1167,10 +1169,10 @@ summary:focus-visible,
 }
 .detected-badge {
   padding: 3px 10px;
-  border: 1px solid rgba(243, 103, 18, 0.45);
+  border: 1px solid rgba(203, 166, 247, 0.45);
   border-radius: 999px;
-  background: rgba(243, 103, 18, 0.14);
-  color: #ff8a3d;
+  background: rgba(203, 166, 247, 0.14);
+  color: var(--accent-hover);
   font-size: 11px;
   font-weight: 600;
 }
@@ -1201,9 +1203,9 @@ summary:focus-visible,
   max-width: 640px;
   margin: 0 auto 20px;
   padding: 14px 20px;
-  border: 1px solid rgba(243, 103, 18, 0.35);
+  border: 1px solid rgba(203, 166, 247, 0.35);
   border-radius: 16px;
-  background: rgba(243, 103, 18, 0.07);
+  background: rgba(203, 166, 247, 0.07);
   color: #e4e4e8;
   font-size: 14px;
   line-height: 1.5;
@@ -1231,13 +1233,13 @@ summary:focus-visible,
   border-top: 0;
 }
 .architecture-card.recommended {
-  background: rgba(243, 103, 18, 0.06);
+  background: rgba(203, 166, 247, 0.06);
 }
 .architecture-card:hover {
   background: rgba(255, 255, 255, 0.025);
 }
 .architecture-card.recommended:hover {
-  background: rgba(243, 103, 18, 0.09);
+  background: rgba(203, 166, 247, 0.09);
 }
 .os-panel:not([hidden]) {
   animation: panelIn 0.24s ease-out both;
@@ -1308,7 +1310,7 @@ summary:focus-visible,
   border: 0;
 }
 .download-symbol {
-  color: #ff8a3d;
+  color: var(--accent-hover);
   font-size: 17px;
 }
 .install-help {
@@ -1433,10 +1435,10 @@ summary:focus-visible,
   width: 28px;
   height: 28px;
   place-items: center;
-  border: 1px solid rgba(243, 103, 18, 0.4);
+  border: 1px solid rgba(203, 166, 247, 0.4);
   border-radius: 999px;
-  background: rgba(243, 103, 18, 0.14);
-  color: #ff8a3d;
+  background: rgba(203, 166, 247, 0.14);
+  color: var(--accent-hover);
   font:
     13px 'Geist Mono',
     ui-monospace,
@@ -1489,15 +1491,15 @@ summary:focus-visible,
     color 0.2s;
 }
 .copy-command:hover {
-  background: rgba(243, 103, 18, 0.08);
-  color: #ff8a3d;
+  background: rgba(203, 166, 247, 0.08);
+  color: var(--accent-hover);
 }
 .copy-command:focus-visible {
   outline-offset: -3px;
 }
 .command-status:not(.sr-only) {
   margin: 8px 0 0;
-  color: #ff8a3d;
+  color: var(--accent-hover);
   font-size: 13px;
   line-height: 1.5;
 }
@@ -1533,10 +1535,10 @@ summary:focus-visible,
   width: 42px;
   height: 42px;
   place-items: center;
-  border: 1px solid rgba(243, 103, 18, 0.45);
+  border: 1px solid rgba(203, 166, 247, 0.45);
   border-radius: 999px;
-  background: rgba(243, 103, 18, 0.14);
-  color: #ff8a3d;
+  background: rgba(203, 166, 247, 0.14);
+  color: var(--accent-hover);
   font-size: 20px;
 }
 #install-dialog h2 {
@@ -1612,7 +1614,7 @@ summary:focus-visible,
 }
 #download-help-reopen span {
   margin-top: 2px;
-  color: #ff8a3d;
+  color: var(--accent-hover);
   font-size: 13px;
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -1681,7 +1683,7 @@ summary:focus-visible,
 }
 a:focus-visible {
   border-radius: 4px;
-  outline: 2px solid rgba(243, 103, 18, 0.85);
+  outline: 2px solid rgba(203, 166, 247, 0.85);
   outline-offset: 4px;
 }
 
@@ -1696,7 +1698,7 @@ a:focus-visible {
   }
   .feature-visual:hover {
     z-index: 1;
-    border-color: rgba(243, 103, 18, 0.24) !important;
+    border-color: rgba(203, 166, 247, 0.24) !important;
     box-shadow: inset 0 1px rgba(255, 255, 255, 0.035);
   }
   .feature-visual:hover > div {
@@ -1850,7 +1852,7 @@ a:focus-visible {
   border: 1px solid #ffffff14;
   border-radius: 32px;
   background:
-    radial-gradient(520px 260px at 0 0, rgba(243, 103, 18, 0.12), transparent 70%), #111113;
+    radial-gradient(520px 260px at 0 0, rgba(203, 166, 247, 0.12), transparent 70%), #111113;
   text-align: left;
 }
 .ext-box h3 {
@@ -1961,4 +1963,17 @@ a:focus-visible {
   .ext-btn {
     width: 100%;
   }
+}
+
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --accent: #8839ef;
+    --accent-hover: #7287fd;
+    --surface: #e6e9ef;
+    --text: #4c4f69;
+    --muted: #5c5f77;
+  }
+  body { background: #eff1f5; color: #4c4f69; }
 }

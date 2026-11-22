@@ -50,5 +50,19 @@ export const IpcChannels = {
   usenetServer: 'usenet:server',
   saveUsenetServer: 'usenet:save-server',
   saveUsenetBackup: 'usenet:save-backup',
-  testUsenetServer: 'usenet:test-server'
+  testUsenetServer: 'usenet:test-server',
+
+  // Phone network — Stage 3
+  phoneStartPairing: 'phone:start-pairing',
+  phoneCancelPairing: 'phone:cancel-pairing',
+  phoneListDevices: 'phone:list-devices',
+  phoneRevokeDevice: 'phone:revoke-device',
+  phoneSetEnabled: 'phone:set-enabled',
+  phoneGetUsage: 'phone:get-usage',
+  phoneResetUsage: 'phone:reset-usage',
+  phoneSetDataLimit: 'phone:set-data-limit',
+  // Push events (main → renderer)
+  phoneDeviceChanged: 'phone:device-changed',
+  phonePaired: 'phone:paired',
+  phoneActivity: 'phone:activity'
 } as const

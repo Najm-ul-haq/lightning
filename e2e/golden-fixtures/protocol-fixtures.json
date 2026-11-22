@@ -1,0 +1,129 @@
+{
+  "meta": {
+    "generatedAt": "2026-01-01T00:00:00.000Z",
+    "protocolVersion": 1,
+    "constants": {
+      "MIN_BLOCK_BYTES": 1048576,
+      "DEFAULT_MAX_BLOCK_BYTES": 8388608,
+      "MAX_MESSAGE_SIZE_BYTES": 65536,
+      "MAX_PENDING_JOBS": 16
+    }
+  },
+  "messages": {
+    "hello": {
+      "type": "hello",
+      "version": 1,
+      "deviceId": "test-device-aabbccdd-1234",
+      "deviceName": "Pixel 9 Pro",
+      "token": "pairing-token-deadbeef-1234"
+    },
+    "helloReconnect": {
+      "type": "hello",
+      "version": 1,
+      "deviceId": "test-device-aabbccdd-1234",
+      "deviceName": "Pixel 9 Pro"
+    },
+    "authChallenge": {
+      "type": "auth_challenge",
+      "nonce": "nonce-deadcafe-1234567890ab"
+    },
+    "authResponse": {
+      "type": "auth_response",
+      "deviceId": "test-device-aabbccdd-1234",
+      "hmac": "ef34800ac06614cf846d99a305ee67d3d50e1f07613d81ce37a13515fffb58e5"
+    },
+    "authSuccess": {
+      "type": "auth_success",
+      "deviceSecret": "device-secret-cafebabe-5678"
+    },
+    "authSuccessReconnect": {
+      "type": "auth_success"
+    },
+    "capabilities": {
+      "type": "capabilities",
+      "cellularAvailable": true,
+      "publicIpCellular": "203.0.113.42",
+      "publicIpWifi": "198.51.100.7"
+    },
+    "capabilitiesNoCellular": {
+      "type": "capabilities",
+      "cellularAvailable": false,
+      "publicIpCellular": null,
+      "publicIpWifi": "198.51.100.7"
+    },
+    "job": {
+      "type": "job",
+      "jobId": "job-00000001-aabb-ccdd-eeff",
+      "url": "https://files.example.com/release-1.0.apk",
+      "rangeStart": 1048576,
+      "rangeEnd": 2097151
+    },
+    "jobOpenEnd": {
+      "type": "job",
+      "jobId": "job-00000001-aabb-ccdd-eeff-open",
+      "url": "https://files.example.com/release-1.0.apk",
+      "rangeStart": 1048576,
+      "rangeEnd": null
+    },
+    "dataHeader": {
+      "type": "data_header",
+      "jobId": "job-00000001-aabb-ccdd-eeff",
+      "offset": 1048576,
+      "length": 32
+    },
+    "progress": {
+      "type": "progress",
+      "jobId": "job-00000001-aabb-ccdd-eeff",
+      "bytesDownloaded": 1048576,
+      "speedBytesPerSec": 2000000,
+      "cellularBytesFetched": 1048576
+    },
+    "error": {
+      "type": "error",
+      "jobId": "job-00000001-aabb-ccdd-eeff",
+      "code": "RANGE_NOT_SUPPORTED",
+      "message": "Server does not support Range requests",
+      "fatal": false
+    },
+    "cancel": {
+      "type": "cancel",
+      "jobId": "job-00000001-aabb-ccdd-eeff",
+      "reason": "desktop_cap_reached"
+    },
+    "ping": {
+      "type": "ping",
+      "timestamp": 1700000000000
+    },
+    "pong": {
+      "type": "pong",
+      "timestamp": 1700000000000
+    },
+    "qrPayload": {
+      "version": 1,
+      "addresses": [
+        "192.168.1.5",
+        "10.0.0.2"
+      ],
+      "port": 51820,
+      "token": "pairing-token-deadbeef-1234",
+      "serverName": "Desktop",
+      "certFingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  "binaryFrames": {
+    "dataFrame32": "000000597b2274797065223a22646174615f686561646572222c226a6f624964223a226a6f622d30303030303030312d616162622d636364642d65656666222c226f6666736574223a313034383537362c226c656e677468223a33327d000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "payload32": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+  },
+  "hmacVectors": [
+    {
+      "secret": "device-secret-cafebabe-5678",
+      "nonce": "nonce-deadcafe-1234567890ab",
+      "hmac": "ef34800ac06614cf846d99a305ee67d3d50e1f07613d81ce37a13515fffb58e5"
+    },
+    {
+      "secret": "another-secret-01234567890abcde",
+      "nonce": "nonce-ffffeeeeddddcccc",
+      "hmac": "f2fd5174bb51592229152f84946497476d66cac7a7fbb11c27674890917c35bf"
+    }
+  ]
+}

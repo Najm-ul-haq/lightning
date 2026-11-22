@@ -343,3 +343,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
     persist({ defaultDestinationDir })
   }
 }))
+
+if (typeof window !== 'undefined') {
+  ;(window as unknown as Record<string, unknown>).__appStore = useAppStore
+}

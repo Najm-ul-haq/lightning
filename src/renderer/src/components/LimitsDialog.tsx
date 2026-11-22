@@ -33,9 +33,13 @@ import { Input } from './ui/input'
 import { Switch } from './ui/switch'
 import { ToggleGroup, ToggleGroupItem } from './ui/toggle-group'
 import { UsenetServerDialog } from './UsenetServerDialog'
+import { PhoneNetworkPage } from './PhoneNetworkPage'
+import { usePhoneStore } from '../store/usePhoneStore'
 
 /** The page key for Usenet, beside networks' interface ids. */
 const USENET_PAGE = 'usenet'
+/** The page key for Phone network. */
+const PHONE_PAGE = 'phone'
 
 /** What the dialog edits: a copy taken when it opens, written back only on Save. */
 type Draft = Pick<
@@ -947,6 +951,8 @@ function LimitsEditor({
   const [usageRevision, setUsageRevision] = useState(0)
   const usage = useNetworkUsage(true, usageRevision)
   const shown = interfaces.find((iface) => iface.id === page)
+  const phoneDevices = usePhoneStore((s) => s.devices)
+  const phoneEnabled = usePhoneStore((s) => s.phoneEnabled)
 
   const navItem = (
     key: string | null,
@@ -1007,6 +1013,14 @@ function LimitsEditor({
               ? []
               : [usenet === null ? 'No server' : shownUsenetEnabled ? 'On' : 'Off']
           )}
+          {navItem(
+            PHONE_PAGE,
+            'var(--color-phone)',
+            'Phone Network',
+            phoneEnabled
+              ? [phoneDevices.length === 0 ? 'No phone' : `${phoneDevices.length} phone${phoneDevices.length === 1 ? '' : 's'}`]
+              : ['Off']
+          )}
           <div className={navLabelClass}>Networks</div>
           {interfaces.map((iface) => {
             const visual = networkVisual(iface.id, iface.kind, iface.displayName)
@@ -1025,7 +1039,9 @@ function LimitsEditor({
           })}
         </nav>
         <fieldset disabled={saving} className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-3">
-          {page === USENET_PAGE ? (
+          {page === PHONE_PAGE ? (
+            <PhoneNetworkPage />
+          ) : page === USENET_PAGE ? (
             <UsenetPage
               server={usenet}
               enabled={shownUsenetEnabled}

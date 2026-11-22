@@ -7,6 +7,8 @@ import type {
   InitialState,
   MagnetCheckStatus,
   NetworkInterfaceInfo,
+  PhoneDeviceInfo,
+  PhoneSchedulerEntry,
   TelegramAuthState,
   TelegramCredentials,
   UpdateState,
@@ -129,6 +131,37 @@ const plexoApi = {
     const listener = (_event: IpcRendererEvent, status: MagnetCheckStatus): void => callback(status)
     ipcRenderer.on(IpcChannels.magnetCheckStatus, listener)
     return () => ipcRenderer.removeListener(IpcChannels.magnetCheckStatus, listener)
+  },
+
+  // Phone network — Stage 3 invoke channels
+  phoneStartPairing: (preferredAddress?: string) => invoke('phoneStartPairing', preferredAddress),
+  phoneCancelPairing: () => invoke('phoneCancelPairing'),
+  phoneListDevices: () => invoke('phoneListDevices'),
+  phoneRevokeDevice: (deviceId: string) => invoke('phoneRevokeDevice', deviceId),
+  phoneSetEnabled: (enabled: boolean) => invoke('phoneSetEnabled', enabled),
+  phoneGetUsage: () => invoke('phoneGetUsage'),
+  phoneResetUsage: (deviceId: string) => invoke('phoneResetUsage', deviceId),
+  phoneSetDataLimit: (deviceId: string, limit: IpcContract['phoneSetDataLimit']['args'][1]) =>
+    invoke('phoneSetDataLimit', deviceId, limit),
+
+  // Phone network — push events (main → renderer)
+  onPhoneDeviceChanged: (callback: (devices: PhoneDeviceInfo[]) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, devices: PhoneDeviceInfo[]): void =>
+      callback(devices)
+    ipcRenderer.on(IpcChannels.phoneDeviceChanged, listener)
+    return () => ipcRenderer.removeListener(IpcChannels.phoneDeviceChanged, listener)
+  },
+
+  onPhonePaired: (callback: (device: PhoneDeviceInfo) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, device: PhoneDeviceInfo): void => callback(device)
+    ipcRenderer.on(IpcChannels.phonePaired, listener)
+    return () => ipcRenderer.removeListener(IpcChannels.phonePaired, listener)
+  },
+
+  onPhoneActivity: (callback: (entry: PhoneSchedulerEntry) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, entry: PhoneSchedulerEntry): void => callback(entry)
+    ipcRenderer.on(IpcChannels.phoneActivity, listener)
+    return () => ipcRenderer.removeListener(IpcChannels.phoneActivity, listener)
   }
 }
 

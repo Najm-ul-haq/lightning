@@ -428,11 +428,13 @@ export function NetworkRow({
             text={visual.name}
             className={`font-sans text-[12.5px] leading-[1.2] font-semibold ${group.enabled ? 'text-foreground' : 'text-[var(--text-secondary)]'}`}
           />
-          <NetworkEditPopover
-            interfaceId={group.id}
-            interfaceKind={group.kind}
-            osName={group.label}
-          />
+          {group.kind !== 'phone' && (
+            <NetworkEditPopover
+              interfaceId={group.id}
+              interfaceKind={group.kind}
+              osName={group.label}
+            />
+          )}
           {isProxyActive && (
             <ColorBadge
               bg={visual.bg}
@@ -467,7 +469,7 @@ export function NetworkRow({
                     tabIndex={group.error ? 0 : undefined}
                     className={`rounded-sm font-mono text-[10px] whitespace-nowrap outline-none ${hasError ? 'text-destructive' : 'text-muted-foreground'}`}
                   >
-                    {networkStatusText(group.status, group.transfer)}
+                    {group.error || networkStatusText(group.status, group.transfer)}
                   </span>
                 }
               />

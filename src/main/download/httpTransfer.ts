@@ -392,14 +392,16 @@ export class HttpTransfer implements Transfer {
       const live = this.liveStreams(network.id)
       const target = !running.includes(network)
         ? 0
-        : network.status === 'unreachable'
+        : network.kind === 'phone'
           ? 1
-          : joining.includes(network)
-            ? Math.max(
-                live.length,
-                Math.min(starting, this.concurrency?.limit(network.id) ?? starting)
-              )
-            : live.length
+          : network.status === 'unreachable'
+            ? 1
+            : joining.includes(network)
+              ? Math.max(
+                  live.length,
+                  Math.min(starting, this.concurrency?.limit(network.id) ?? starting)
+                )
+              : live.length
       if (joining.includes(network)) this.trafficOf(network.id).aliveAt = now
       if (live.length > target) this.retireStreams(network.id, live.length - target)
       // Streams kept from before a pause start again.
@@ -771,39 +773,70 @@ export class HttpTransfer implements Transfer {
       }
 
       attempt.startedAt = Date.now()
-      await downloadChunk({
-        url: attempt.url,
-        browser: this.runtime.requestPayload.browser,
-        rangeStart: block.rangeStart + startOffset,
-        rangeEnd: attempt.end === null ? null : block.rangeStart + attempt.end - 1,
-        // Its end can come forward while it runs (see beginAttempt).
-        wanted: attempt.end === null ? undefined : () => attempt.end! - startOffset,
-        wholeFile: !this.runtime.requestPayload.supportsRanges,
-        connection: self.connection,
-        createDestination: () => this.runtime.file.writer(block.rangeStart + startOffset),
-        signal: AbortSignal.any([self.controller.signal, attempt.abort.signal]),
-        acceptedVersions: this.acceptedVersions,
-        onResponse: (info) => (attempt.response = info),
-        throttle: (bytes) => this.host.limits.take(attempt.networkId, bytes),
-        onWriteWait: (waiting) => (attempt.writeWaiting = waiting),
-        onNetworkProgress: (bytesThisRun) => {
-          const delta = bytesThisRun - attempt.networkReceived
-          if (delta > 0) {
-            attempt.networkReceived = bytesThisRun
-            attempt.lastNetworkAt = Date.now()
-            this.onNetworkProgress(chunk, self, delta)
+      if (this.isPhoneNetwork(attempt.networkId) && this.host.phoneBlockFetcher) {
+        await this.host.phoneBlockFetcher.fetchBlock({
+          url: attempt.url,
+          rangeStart: block.rangeStart + startOffset,
+          rangeEnd: attempt.end === null ? null : block.rangeStart + attempt.end - 1,
+          networkId: attempt.networkId,
+          blockIndex: block.index,
+          signal: AbortSignal.any([self.controller.signal, attempt.abort.signal]),
+          createDestination: () => this.runtime.file.writer(block.rangeStart + startOffset),
+          throttle: (bytes) => this.host.limits.take(attempt.networkId, bytes),
+          onWriteWait: (waiting) => (attempt.writeWaiting = waiting),
+          onNetworkProgress: (bytesThisRun) => {
+            const delta = bytesThisRun - attempt.networkReceived
+            if (delta > 0) {
+              attempt.networkReceived = bytesThisRun
+              attempt.lastNetworkAt = Date.now()
+              this.onNetworkProgress(chunk, self, delta)
+            }
+          },
+          onProgress: (bytesThisRun) => {
+            const delta = bytesThisRun - attempt.received
+            if (delta > 0) {
+              attempt.received = bytesThisRun
+              this.disk.landed(Date.now())
+              this.onAttemptProgress(chunk, attempt)
+              this.host.scheduleUpdate()
+            }
           }
-        },
-        onProgress: (bytesThisRun) => {
-          const delta = bytesThisRun - attempt.received
-          if (delta > 0) {
-            attempt.received = bytesThisRun
-            this.disk.landed(Date.now())
-            this.onAttemptProgress(chunk, attempt)
-            this.host.scheduleUpdate()
+        })
+      } else {
+        await downloadChunk({
+          url: attempt.url,
+          browser: this.runtime.requestPayload.browser,
+          rangeStart: block.rangeStart + startOffset,
+          rangeEnd: attempt.end === null ? null : block.rangeStart + attempt.end - 1,
+          // Its end can come forward while it runs (see beginAttempt).
+          wanted: attempt.end === null ? undefined : () => attempt.end! - startOffset,
+          wholeFile: !this.runtime.requestPayload.supportsRanges,
+          connection: self.connection,
+          createDestination: () => this.runtime.file.writer(block.rangeStart + startOffset),
+          signal: AbortSignal.any([self.controller.signal, attempt.abort.signal]),
+          acceptedVersions: this.acceptedVersions,
+          onResponse: (info) => (attempt.response = info),
+          throttle: (bytes) => this.host.limits.take(attempt.networkId, bytes),
+          onWriteWait: (waiting) => (attempt.writeWaiting = waiting),
+          onNetworkProgress: (bytesThisRun) => {
+            const delta = bytesThisRun - attempt.networkReceived
+            if (delta > 0) {
+              attempt.networkReceived = bytesThisRun
+              attempt.lastNetworkAt = Date.now()
+              this.onNetworkProgress(chunk, self, delta)
+            }
+          },
+          onProgress: (bytesThisRun) => {
+            const delta = bytesThisRun - attempt.received
+            if (delta > 0) {
+              attempt.received = bytesThisRun
+              this.disk.landed(Date.now())
+              this.onAttemptProgress(chunk, attempt)
+              this.host.scheduleUpdate()
+            }
           }
-        }
-      })
+        })
+      }
       return { type: 'completed' }
     } catch (error) {
       const status = this.runtime.state.status as DownloadStatus
@@ -811,6 +844,11 @@ export class HttpTransfer implements Transfer {
       if (attempt.abortReason) return { type: 'aborted', reason: attempt.abortReason }
       return { type: 'failed', error }
     }
+  }
+
+  private isPhoneNetwork(networkId: string): boolean {
+    const net = this.runtime.state.networks.find((n) => n.id === networkId)
+    return net?.kind === 'phone' || networkId.startsWith('phone:')
   }
 
   private onNetworkProgress(chunk: HttpStreamState, self: ChunkRuntime, deltaBytes: number): void {
@@ -1358,12 +1396,52 @@ export class HttpTransfer implements Transfer {
           {
             id: chunk.id,
             networkId: chunk.interfaceId,
-            speedBytesPerSec: self.lastBlockSpeed || undefined
+            speedBytesPerSec: self.lastBlockSpeed || undefined,
+            isPhone: this.isPhoneNetwork(chunk.interfaceId)
           },
           Date.now(),
           SCHEDULER_POLICY
         )
         if (!work) {
+          // Section F Tail Handling: When desktop streams finish and only slow phone block(s) remain,
+          // cancel the phone attempt with 'refresh' so verified bytes are kept in block.bytesDownloaded,
+          // and re-queue the remaining bytes to this fast desktop stream.
+          if (!this.isPhoneNetwork(chunk.interfaceId)) {
+            const noPending = !this.runtime.blocks.some((b) => b.status === 'pending')
+            const noOtherDesktopDownloading = !this.runtime.state.streams.some(
+              (s) =>
+                s.id !== chunk.id && !this.isPhoneNetwork(s.interfaceId) && s.status === 'downloading'
+            )
+            if (noPending && noOtherDesktopDownloading) {
+              const inFlightPhoneAttempts: Attempt[] = []
+              for (const [blockIdx, atts] of this.attempts) {
+                const b = this.runtime.blocks[blockIdx]
+                if (b && b.status === 'downloading') {
+                  for (const att of atts) {
+                    if (this.isPhoneNetwork(att.networkId) && !att.abortReason) {
+                      inFlightPhoneAttempts.push(att)
+                    }
+                  }
+                }
+              }
+              if (inFlightPhoneAttempts.length > 0) {
+                const att = inFlightPhoneAttempts[0]
+                const elapsed = Date.now() - att.startedAt
+                const phoneStream = this.runtime.state.streams.find((s) => s.interfaceId === att.networkId)
+                const phoneSpeed = phoneStream?.speedBytesPerSec ?? 0
+                const desktopSpeed = self.lastBlockSpeed || chunk.speedBytesPerSec
+                const isSlow =
+                  elapsed >= testKnobs.hedgeAfterMs ||
+                  (elapsed >= 500 && desktopSpeed > 0 && phoneSpeed < desktopSpeed * 0.25)
+                if (isSlow) {
+                  this.abortAttempt(att, 'refresh')
+                  await delay(50, self.wait)
+                  continue
+                }
+              }
+            }
+          }
+
           this.goIdle(chunk)
           // While blocks are still in flight, stay available in case one fails and is handed back,
           // or turns out to be slow enough to be worth racing.

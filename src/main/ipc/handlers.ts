@@ -9,8 +9,10 @@ import {
   type BrowserWindow,
   type IpcMainInvokeEvent
 } from 'electron'
+import qrcode from 'qrcode'
 import { IpcChannels } from '../../shared/ipc-channels'
 import type { IpcContract } from '../../shared/ipc-contract'
+import type { PhoneDeviceInfo, PhoneSchedulerEntry } from '../../shared/types'
 import {
   DEFAULT_SLOW_MODE_SPEED,
   DOWNLOADS_AT_ONCE,
@@ -44,6 +46,10 @@ import {
   saveSettings
 } from '../settings'
 import { showUpdateMenu, updateState } from '../updater'
+import { PairingServer } from '../pairing/pairingServer'
+import { PhoneBridge } from '../download/phone/phoneBridge'
+import type { PhoneConnectionInfo } from '../download/phone/phoneBridge'
+import type { PhoneScheduleLogEntry } from '../download/phone/schedulerLogger'
 
 async function openNetworkSettings(): Promise<void> {
   if (process.platform === 'win32') {
@@ -341,6 +347,145 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): Down
   handle('telegramListMedia', async (_event, offsetId, limit) => {
     return telegram.listMediaPage(offsetId, limit)
   })
+
+  // ---------------------------------------------------------------------------
+  // Phone network — Stage 3
+  // ---------------------------------------------------------------------------
+
+  /** Convert PhoneConnectionInfo (bridge-internal) to the shared PhoneDeviceInfo shape. */
+  function toDeviceInfo(info: PhoneConnectionInfo): PhoneDeviceInfo {
+    return {
+      deviceId: info.deviceId,
+      name: info.name,
+      connected: info.connected,
+      verifiedCellular: info.verifiedCellular,
+      verificationReason: info.verificationReason,
+      cellularIp: info.capabilities?.publicIpCellular ?? null,
+      wifiIp: info.capabilities?.publicIpWifi ?? null,
+      speedBytesPerSec: 0,
+      bytesDownloaded: 0
+    }
+  }
+
+  // Create the pairing server and phone bridge (TLS in production, plaintext in test).
+  const isTest = process.env.NODE_ENV === 'test' || Boolean(process.env.PLEXO_TEST)
+  const pairingServerOpts = isTest
+    ? { useTls: false as const, allowLoopback: true }
+    : {}
+  const phonePairingServer = new PairingServer(pairingServerOpts)
+  const phoneBridge = new PhoneBridge({ server: phonePairingServer, limits: manager.limits })
+  manager.setPhoneBridge(phoneBridge)
+
+  // Wire PhoneBridge events → renderer push.
+  phoneBridge.on('phone-connected', (info: PhoneConnectionInfo) => {
+    const window = getWindow()
+    if (window && !window.isDestroyed()) {
+      const devices = phoneBridge.listPhones().map(toDeviceInfo)
+      window.webContents.send(IpcChannels.phonePaired, toDeviceInfo(info))
+      window.webContents.send(IpcChannels.phoneDeviceChanged, devices)
+    }
+  })
+
+  phoneBridge.on('phone-disconnected', () => {
+    const window = getWindow()
+    if (window && !window.isDestroyed()) {
+      const devices = phoneBridge.listPhones().map(toDeviceInfo)
+      window.webContents.send(IpcChannels.phoneDeviceChanged, devices)
+    }
+  })
+
+  phoneBridge.on('phone-updated', () => {
+    const window = getWindow()
+    if (window && !window.isDestroyed()) {
+      const devices = phoneBridge.listPhones().map(toDeviceInfo)
+      window.webContents.send(IpcChannels.phoneDeviceChanged, devices)
+    }
+  })
+
+  // Wire PhoneSchedulerLogger events → renderer push.
+  phoneBridge.logger.on('entry', (entry: PhoneScheduleLogEntry) => {
+    const window = getWindow()
+    if (window && !window.isDestroyed()) {
+      const schedulerEntry: PhoneSchedulerEntry = {
+        id: entry.id,
+        type: entry.type,
+        timestamp: entry.timestamp,
+        deviceId: entry.deviceId,
+        blockIndex: entry.blockIndex,
+        rangeStart: entry.rangeStart,
+        rangeEnd: entry.rangeEnd,
+        bytesReceived: entry.bytesReceived,
+        durationMs: entry.durationMs,
+        speedBytesPerSec: entry.speedBytesPerSec,
+        reason: entry.reason,
+        details: entry.details
+      }
+      window.webContents.send(IpcChannels.phoneActivity, schedulerEntry)
+    }
+  })
+
+  // Global phone-enabled flag (kept in memory; can be persisted via AppSettings if desired).
+  let phoneEnabled = true
+
+  handle('phoneStartPairing', async (_event, preferredAddress?: string) => {
+    await phonePairingServer.start()
+    const session = phonePairingServer.startPairingSession(undefined, preferredAddress)
+    const payload =
+      typeof session.qrPayload === 'string' ? session.qrPayload : JSON.stringify(session.qrPayload)
+    const qrDataUrl = await (qrcode as typeof import('qrcode')).toDataURL(payload)
+    return {
+      qrDataUrl,
+      expiresAt: session.expiresAt,
+      addresses: session.addresses,
+      selectedAddress: session.selectedAddress,
+      rawPayload: payload
+    }
+  })
+
+  handle('phoneCancelPairing', async () => {
+    phonePairingServer.cancelPairingSession()
+  })
+
+  handle('phoneListDevices', async () => {
+    return phoneBridge.listPhones().map(toDeviceInfo)
+  })
+
+  handle('phoneRevokeDevice', async (_event, deviceId) => {
+    phoneBridge.revokeDevice(deviceId)
+  })
+
+  handle('phoneSetEnabled', async (_event, enabled) => {
+    phoneEnabled = enabled
+    // Propagate to bridge so the scheduler knows.
+    phoneBridge.setEnabled(enabled)
+    if (enabled) {
+      void phonePairingServer.start().catch(() => {})
+    }
+  })
+
+  handle('phoneGetUsage', async () => {
+    return phoneBridge.getUsage()
+  })
+
+  handle('phoneResetUsage', async (_event, deviceId) => {
+    await manager.resetNetworkUsage(deviceId)
+    phoneBridge.resetUsage(deviceId)
+  })
+
+  handle('phoneSetDataLimit', async (_event, deviceId, limit) => {
+    phoneBridge.setDataLimit(deviceId, limit.limitBytes)
+    const settings = await loadSettings()
+    settings.networkPreferences ??= {}
+    settings.networkPreferences[deviceId] = {
+      ...settings.networkPreferences[deviceId],
+      dataLimit: limit.limitBytes,
+      dataLimitPeriod: limit.period ?? 'month'
+    }
+    manager.applySettings(settings)
+    await saveSettings(settings)
+  })
+
+  void phoneEnabled // suppress unused-variable lint until it's read in the scheduler
 
   return manager
 }

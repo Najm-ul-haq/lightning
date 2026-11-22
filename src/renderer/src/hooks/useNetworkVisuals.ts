@@ -1,18 +1,19 @@
-import type { NetworkInterfaceKind } from '@shared/types'
+import type { DownloadNetworkKind } from '@shared/types'
 import { useMemo } from 'react'
 import { useAppStore } from '../store/useAppStore'
+import { usePhoneStore } from '../store/usePhoneStore'
 import { assignNetworkColors, resolveNetworkVisual, type NetworkVisual } from '../theme'
 
 export type ResolveNetworkVisual = (
   id: string,
-  kind: NetworkInterfaceKind,
+  kind: DownloadNetworkKind,
   osName: string
 ) => NetworkVisual
 
 /** Every known network and its kind, as JSON: a string, so a progress update that brings no
  * new network leaves it equal and doesn't re-render whoever asks. */
 function knownNetworks(store: ReturnType<typeof useAppStore.getState>): string {
-  const networks = new Map<string, NetworkInterfaceKind>()
+  const networks = new Map<string, DownloadNetworkKind>()
   for (const iface of store.interfaces) networks.set(iface.id, iface.kind)
   for (const download of Object.values(store.downloads)) {
     for (const network of download.networks) {
@@ -34,11 +35,15 @@ function knownNetworks(store: ReturnType<typeof useAppStore.getState>): string {
 export function useNetworkVisuals(): ResolveNetworkVisual {
   const known = useAppStore(knownNetworks)
   const preferences = useAppStore((store) => store.networkPreferences)
+  const phoneDevices = usePhoneStore((store) => store.devices)
 
   return useMemo(() => {
-    const networks = new Map<string, NetworkInterfaceKind>(JSON.parse(known))
+    const networks = new Map<string, DownloadNetworkKind>(JSON.parse(known))
+    for (const phone of phoneDevices) {
+      if (!networks.has(phone.deviceId)) networks.set(phone.deviceId, 'phone')
+    }
     const colors = assignNetworkColors(networks, preferences)
     return (id, kind, osName) =>
       resolveNetworkVisual(kind, osName, preferences[id], colors.get(id) ?? 'teal')
-  }, [known, preferences])
+  }, [known, preferences, phoneDevices])
 }

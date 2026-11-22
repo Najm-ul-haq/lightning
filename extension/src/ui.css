@@ -12,39 +12,38 @@
 
 :root {
   color-scheme: light dark;
-  --bg: #ffffff;
-  --bg2: #fafafa;
+  --bg: #eff1f5;
+  --bg2: #e6e9ef;
   --input: #ffffff;
-  --text: #1d1d1f;
-  --text2: #6e6e73;
-  --text3: #737377;
-  --border: #e0e0e2;
-  --strong: #b9b9bb;
-  --on: #1f8a70;
-  /* Darker than the app's #d97706, so white text on it reads at WCAG AA. */
-  --accent: #b45309;
+  --text: #4c4f69;
+  --text2: #5c5f77;
+  --text3: #6c6f85;
+  --border: #ccd0da;
+  --strong: #acb0be;
+  --on: #40a02b;
+  --accent: #8839ef;
   --accent-on: #ffffff;
-  --warn: #92400e;
+  --warn: #df8e1d;
   --warn-bg: #fef3c7;
   --warn-border: #fde68a;
   --mono: 'Roboto Mono', ui-monospace, Menlo, monospace;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #1b1e20;
-    --bg2: #202325;
-    --input: #242729;
-    --text: #eae7e2;
-    --text2: #a9adb2;
-    --text3: #8d9196;
-    --border: #2b2f33;
-    --strong: #3a3f44;
-    --on: #4ea89a;
-    --accent: #d8a44c;
-    --accent-on: #1b1408;
-    --warn: #e8bb6d;
-    --warn-bg: #33291a;
-    --warn-border: #54421f;
+    --bg: #181825;
+    --bg2: #1e1e2e;
+    --input: #11111b;
+    --text: #cdd6f4;
+    --text2: #a6adc8;
+    --text3: #9399b2;
+    --border: #45475a;
+    --strong: #585b70;
+    --on: #a6e3a1;
+    --accent: #cba6f7;
+    --accent-on: #11111b;
+    --warn: #f9e2af;
+    --warn-bg: #313244;
+    --warn-border: #585b70;
   }
 }
 

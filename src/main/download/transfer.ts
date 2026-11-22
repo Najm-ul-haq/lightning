@@ -20,6 +20,7 @@ import type { Limits } from '../network/limits'
 import type { DownloadFile } from './downloadFile'
 import type { NzbDestination } from './nzb/nzbDestination'
 import type { TorrentDestination } from './torrent/torrentDestination'
+import type { PhoneBlockFetcher } from './phone/phoneBridge'
 
 /**
  * How a download's bytes get fetched: HTTP streams (see httpTransfer.ts), torrent peers
@@ -113,6 +114,8 @@ export interface TransferHost {
    * a fresh one to the same file and switches to it. Whether it did; undefined when there's no
    * other link to ask. */
   refreshLink?(): Promise<boolean> | undefined
+  /** Optional phone block fetcher for downloading blocks via remote phone connection. */
+  phoneBlockFetcher?: PhoneBlockFetcher
 }
 
 // Raw per-event deltas are too noisy to display (socket buffers flush in

@@ -1,8 +1,9 @@
-import { ChevronDown, ChevronRight, CircleOff } from 'lucide-react'
+import { ChevronDown, ChevronRight, CircleOff, Smartphone } from 'lucide-react'
 import { useState } from 'react'
 import { useNetworkUsage } from '../hooks/useNetworks'
 import { useNetworkVisuals } from '../hooks/useNetworkVisuals'
 import { useAppStore } from '../store/useAppStore'
+import { usePhoneStore } from '../store/usePhoneStore'
 import { useFormatSpeed, useFormatSpeedLimit } from '../hooks/useFormatSpeed'
 import { formatDataUsage } from '../utils/format'
 import { NetworkEditPopover } from './NetworkEditPopover'
@@ -25,6 +26,8 @@ export function NetworksMenu({
   const preferences = useAppStore((store) => store.networkPreferences)
   const downloads = useAppStore((store) => store.downloads)
   const networkVisual = useNetworkVisuals()
+  const phoneDevices = usePhoneStore((store) => store.devices)
+  const activePhones = phoneDevices.filter((d) => d.connected && d.verifiedCellular)
   const [open, setOpen] = useState(false)
   const usage = useNetworkUsage(open)
 
@@ -37,10 +40,11 @@ export function NetworksMenu({
     }
   }
   const total = [...speeds.values()].reduce((sum, speed) => sum + speed, 0)
+  const totalActiveNetworks = interfaces.length + activePhones.length
   const networkLabel =
-    interfaces.length === 0
+    totalActiveNetworks === 0
       ? 'No network'
-      : `${interfaces.length} ${interfaces.length === 1 ? 'network' : 'networks'}`
+      : `${totalActiveNetworks} ${totalActiveNetworks === 1 ? 'network' : 'networks'}`
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -54,20 +58,27 @@ export function NetworksMenu({
           />
         }
       >
-        {interfaces.length === 0 ? (
+        {totalActiveNetworks === 0 ? (
           <CircleOff className="size-3.5 text-[var(--color-danger)]" aria-hidden />
         ) : (
           <span className="flex gap-1" aria-hidden>
-            {interfaces.slice(0, 4).map((iface) => (
+            {interfaces.slice(0, 4 - Math.min(1, activePhones.length)).map((iface) => (
               <span
                 key={iface.id}
                 className="size-2 rounded-full"
                 style={{ background: networkVisual(iface.id, iface.kind, iface.displayName).solid }}
               />
             ))}
+            {activePhones.slice(0, 1).map((phone) => (
+              <span
+                key={phone.deviceId}
+                className="size-2 rounded-full"
+                style={{ background: 'var(--color-phone)' }}
+              />
+            ))}
           </span>
         )}
-        {interfaces.length === 0 ? (
+        {totalActiveNetworks === 0 ? (
           <span className="hidden text-[var(--color-danger)] md:inline">No network</span>
         ) : (
           <>
@@ -169,6 +180,156 @@ export function NetworksMenu({
             </div>
           )
         })}
+        {/* Phone Network Rows */}
+        {phoneDevices.length === 0 ? (
+          <div className="group relative grid grid-cols-[8px_minmax(0,1fr)_auto_16px] items-center gap-x-3 gap-y-1 border-b-[0.5px] border-border px-4 py-3 hover:bg-muted">
+            <span
+              className="size-2 rounded-full"
+              style={{ background: 'var(--color-neutral)' }}
+            />
+            <div className="flex min-w-0 items-center gap-1.5">
+              <Smartphone className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="truncate text-[13.5px] font-medium">Phone Network</span>
+              <span className="relative z-10 flex rounded-[4px] border-[0.5px] border-border bg-foreground/5 px-1.5 font-mono text-[10.5px] text-muted-foreground">
+                Not Paired
+              </span>
+            </div>
+            <div className="text-right font-mono text-[12px] font-medium whitespace-nowrap text-muted-foreground">
+              Pair phone
+            </div>
+            <button
+              type="button"
+              aria-label="Phone network settings"
+              className="text-muted-foreground outline-none group-hover:text-foreground after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset"
+              onClick={() => {
+                setOpen(false)
+                onOpenLimits('phone')
+              }}
+            >
+              <ChevronRight className="size-4" />
+            </button>
+          </div>
+        ) : (
+          phoneDevices.map((phone) => {
+            const isOnline = phone.connected
+            const isVerified = phone.verifiedCellular
+            const preference = preferences[phone.deviceId]
+            const used = usage[phone.deviceId] ?? 0
+            const speedLimit = preference?.speedLimit
+            const dataLimit = preference?.dataLimit
+            const reached = dataLimit !== undefined && used >= dataLimit
+            const speed = speeds.get(phone.deviceId) ?? 0
+            const isUsable = isOnline && isVerified && !reached
+
+            let reason: string | null = null
+            let statusText = 'Idle'
+            if (!isOnline) {
+              statusText = 'Offline'
+              reason = 'Offline'
+            } else if (!isVerified) {
+              statusText = 'Cellular unverified'
+              reason = phone.verificationReason || 'Cellular unverified'
+            } else if (reached) {
+              statusText = 'Paused'
+              reason = 'Data cap reached'
+            } else if (speed > 0) {
+              statusText = formatSpeed(speed)
+            } else {
+              statusText = 'Online'
+            }
+
+            const dotColor = !isOnline
+              ? 'var(--color-neutral)'
+              : reached
+                ? 'var(--color-danger)'
+                : !isVerified
+                  ? 'var(--color-usb)'
+                  : 'var(--color-phone)'
+
+            const badgeText = !isOnline
+              ? 'Offline'
+              : isVerified
+                ? 'Cellular'
+                : 'Cellular unverified'
+
+            const lineClass =
+              'col-start-2 col-span-2 truncate font-mono text-[11px] text-muted-foreground'
+
+            return (
+              <div
+                key={phone.deviceId}
+                className="group relative grid grid-cols-[8px_minmax(0,1fr)_auto_16px] items-center gap-x-3 gap-y-1 border-b-[0.5px] border-border px-4 py-3 hover:bg-muted"
+              >
+                <span className="size-2 rounded-full" style={{ background: dotColor }} />
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <Smartphone
+                    className="size-3.5 shrink-0"
+                    style={{
+                      color: isUsable ? 'var(--color-phone)' : 'var(--text-tertiary)'
+                    }}
+                  />
+                  <span className="truncate text-[13.5px] font-medium">{phone.name}</span>
+                  <span className="relative z-10 flex rounded-[4px] border-[0.5px] border-border bg-foreground/5 px-1.5 font-mono text-[10.5px] text-muted-foreground">
+                    {badgeText}
+                  </span>
+                </div>
+                <div
+                  className="text-right font-mono text-[12px] font-medium whitespace-nowrap text-muted-foreground"
+                  style={
+                    reached
+                      ? { color: 'var(--color-danger)' }
+                      : speed > 0
+                        ? { color: 'var(--color-phone)' }
+                        : !isUsable
+                          ? { color: 'var(--color-usb-text)' }
+                          : undefined
+                  }
+                >
+                  {statusText}
+                </div>
+                <button
+                  type="button"
+                  aria-label={`${phone.name} limits`}
+                  className="text-muted-foreground outline-none group-hover:text-foreground after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset"
+                  onClick={() => {
+                    setOpen(false)
+                    onOpenLimits('phone')
+                  }}
+                >
+                  <ChevronRight className="size-4" />
+                </button>
+                {reason && !isUsable && (
+                  <div
+                    className={lineClass}
+                    style={isOnline ? { color: 'var(--color-usb-text)' } : undefined}
+                  >
+                    {reason}
+                  </div>
+                )}
+                {speedLimit !== undefined && (
+                  <div className={lineClass}>Limit {formatSpeedLimit(speedLimit)}</div>
+                )}
+                {dataLimit !== undefined && (
+                  <div
+                    className="col-span-2 col-start-2 flex items-center gap-3 font-mono text-[11px] text-muted-foreground"
+                    style={reached ? { color: 'var(--color-danger)' } : undefined}
+                  >
+                    <span className="shrink-0">{formatDataUsage(used, dataLimit)}</span>
+                    <span className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-foreground/10">
+                      <span
+                        className="block h-full rounded-full"
+                        style={{
+                          width: `${Math.min(100, (used / dataLimit) * 100)}%`,
+                          background: reached ? 'var(--color-danger)' : 'var(--color-phone)'
+                        }}
+                      />
+                    </span>
+                  </div>
+                )}
+              </div>
+            )
+          })
+        )}
         <button
           type="button"
           className="px-4 py-3 text-[13px] font-medium text-primary hover:underline"

@@ -4,6 +4,9 @@ import type {
   FinishedDownload,
   NetworkInterfaceInfo,
   PendingLink,
+  PhoneDataLimit,
+  PhoneDeviceInfo,
+  PhonePairingSession,
   ProbeResult,
   StartDownloadRequest,
   TelegramAuthState,
@@ -100,4 +103,22 @@ export interface IpcContract {
   saveUsenetBackup: { args: [server: UsenetServerInput | null]; result: UsenetServer }
   /** Connects and signs in, over the computer's default route; throws what went wrong. */
   testUsenetServer: { args: [server: UsenetServerInput, backup?: boolean]; result: void }
+
+  // Phone network — Stage 3
+  /** Starts a new pairing session and returns a QR data-URL + expiry. */
+  phoneStartPairing: { args: [preferredAddress?: string]; result: PhonePairingSession }
+  /** Cancels an active pairing session. */
+  phoneCancelPairing: { args: []; result: void }
+  /** Returns every device that has ever paired (connected or not). */
+  phoneListDevices: { args: []; result: PhoneDeviceInfo[] }
+  /** Revokes trust for a paired device. */
+  phoneRevokeDevice: { args: [deviceId: string]; result: void }
+  /** Enables or disables the phone network globally. */
+  phoneSetEnabled: { args: [enabled: boolean]; result: void }
+  /** Bytes each phone has downloaded this period, keyed by deviceId. */
+  phoneGetUsage: { args: []; result: Record<string, number> }
+  /** Resets the usage counter for a device. */
+  phoneResetUsage: { args: [deviceId: string]; result: void }
+  /** Sets or clears a per-device data cap. */
+  phoneSetDataLimit: { args: [deviceId: string, limit: PhoneDataLimit]; result: void }
 }

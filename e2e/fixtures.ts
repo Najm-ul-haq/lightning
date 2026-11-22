@@ -122,29 +122,32 @@ export class PlexoApp {
   async launch(extraEnv: Record<string, string> = {}, args: string[] = []): Promise<this> {
     Object.assign(this.extraEnv, extraEnv)
     let retries = 5
+    const launchEnv: Record<string, string> = {
+      ...(process.env as Record<string, string>),
+      PLEXO_USER_DATA: this.dirs.userData,
+      PLEXO_E2E_HIDE_WINDOW: '1',
+      PLEXO_E2E_BLOCK_BYTES: String(BLOCK),
+      PLEXO_E2E_RETRY_BASE_MS: '20',
+      PLEXO_E2E_STALL_MS: '1500',
+      // A busy server gives up after its retries alone, as any other wrong answer does,
+      // unless a test waits it out on purpose.
+      PLEXO_E2E_SERVER_BUSY_MS: '1',
+      // Off unless a test asks for it: a hedge is an extra request, and most tests count them.
+      PLEXO_E2E_HEDGE_MS: '600000',
+      // Fixed for the same reason, and for downloads started through the UI.
+      PLEXO_E2E_STREAMS: '2',
+      PLEXO_E2E_INTERFACES: interfacesEnv(NETWORKS),
+      // Torrent tests find their peers from the link itself; a run never joins the real DHT.
+      PLEXO_E2E_DHT: '0',
+      ...this.extraEnv
+    }
+    delete (launchEnv as Record<string, string | undefined>).ELECTRON_RUN_AS_NODE
+
     while (true) {
       try {
         this.electronApp = await electron.launch({
           args: electronArgs(PROJECT_ROOT, args),
-          env: {
-            ...(process.env as Record<string, string>),
-            PLEXO_USER_DATA: this.dirs.userData,
-            PLEXO_E2E_HIDE_WINDOW: '1',
-            PLEXO_E2E_BLOCK_BYTES: String(BLOCK),
-            PLEXO_E2E_RETRY_BASE_MS: '20',
-            PLEXO_E2E_STALL_MS: '1500',
-            // A busy server gives up after its retries alone, as any other wrong answer does,
-            // unless a test waits it out on purpose.
-            PLEXO_E2E_SERVER_BUSY_MS: '1',
-            // Off unless a test asks for it: a hedge is an extra request, and most tests count them.
-            PLEXO_E2E_HEDGE_MS: '600000',
-            // Fixed for the same reason, and for downloads started through the UI.
-            PLEXO_E2E_STREAMS: '2',
-            PLEXO_E2E_INTERFACES: interfacesEnv(NETWORKS),
-            // Torrent tests find their peers from the link itself; a run never joins the real DHT.
-            PLEXO_E2E_DHT: '0',
-            ...this.extraEnv
-          }
+          env: launchEnv
         })
         break
       } catch (e: unknown) {

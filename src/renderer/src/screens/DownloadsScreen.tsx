@@ -1,5 +1,5 @@
 import type { DownloadState, FinishedDownload } from '@shared/types'
-import { ChevronRight, Plus, Search, Send, X } from 'lucide-react'
+import { ChevronRight, Plus, Search, Smartphone, X } from 'lucide-react'
 import { cn } from 'cn'
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DownloadContextMenu } from '../components/DownloadContextMenu'
@@ -25,6 +25,7 @@ import {
 } from '../components/ui/input-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip'
 import { useNetworkVisuals, type ResolveNetworkVisual } from '../hooks/useNetworkVisuals'
+import { usePhoneStore } from '../store/usePhoneStore'
 import { useAppStore, type DownloadFilter } from '../store/useAppStore'
 import {
   describeError,
@@ -97,10 +98,11 @@ export function DownloadsScreen(): React.JSX.Element {
   const history = useAppStore((store) => store.history)
   const setView = useAppStore((store) => store.setView)
   const openNewDownload = useAppStore((store) => store.openNewDownload)
-  const openTelegram = useAppStore((store) => store.openTelegram)
   const filter = useAppStore((store) => store.downloadFilter)
   const setFilter = useAppStore((store) => store.setDownloadFilter)
   const openSettings = useAppStore((store) => store.openSettings)
+  const phoneDevices = usePhoneStore((store) => store.devices)
+  const connectedPhones = phoneDevices.filter((d) => d.connected)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const { perform, askClearFinished } = useDownloadActions()
   const { busy } = useDownloadActionsState()
@@ -290,16 +292,23 @@ export function DownloadsScreen(): React.JSX.Element {
                 <Button
                   type="button"
                   variant="secondary"
-                  onClick={() => openTelegram()}
-                  aria-label="Telegram"
-                  className="px-2.5"
+                  onClick={() => openSettings('phone', false)}
+                  aria-label="Phone network"
+                  className="gap-1.5 px-2.5 text-[13px]"
                 >
-                  <Send className="size-3.5" />
-                  <span className="hidden lg:inline">Telegram</span>
+                  <Smartphone className="size-3.5 text-[var(--color-phone)]" />
+                  <span className="hidden sm:inline">Phone</span>
+                  {connectedPhones.length > 0 && (
+                    <span className="size-2 rounded-full bg-emerald-500" />
+                  )}
                 </Button>
               }
             />
-            <TooltipContent>Telegram Saved Messages</TooltipContent>
+            <TooltipContent>
+              {connectedPhones.length > 0
+                ? `${connectedPhones.length} phone connected (${connectedPhones.map((p) => p.name).join(', ')})`
+                : 'Pair Android Phone for mobile data'}
+            </TooltipContent>
           </Tooltip>
           <Button type="button" onClick={() => openNewDownload()}>
             <Plus data-icon="inline-start" />
@@ -463,7 +472,9 @@ function EmptyState(): React.JSX.Element {
   )
   const loadInterfaces = useAppStore((store) => store.loadInterfaces)
   const openNewDownload = useAppStore((store) => store.openNewDownload)
-  const openTelegram = useAppStore((store) => store.openTelegram)
+  const openSettings = useAppStore((store) => store.openSettings)
+  const phoneDevices = usePhoneStore((store) => store.devices)
+  const connectedPhones = phoneDevices.filter((d) => d.connected)
 
   return (
     <div className="flex flex-col items-center gap-4 px-5 pt-16 pb-10 text-center">
@@ -494,10 +505,16 @@ function EmptyState(): React.JSX.Element {
           <div className="max-w-[380px] text-[12.5px] leading-[1.6] text-[var(--text-secondary)]">
             Paste a link ({PASTE_SHORTCUT}) or drop a .torrent or .nzb anywhere in this window.
           </div>
-          <div className="mt-1 flex gap-2">
-            <Button type="button" variant="secondary" onClick={() => openTelegram()}>
-              <Send data-icon="inline-start" />
-              Telegram
+          <div className="mt-1 flex flex-wrap justify-center gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => openSettings('phone', false)}
+            >
+              <Smartphone data-icon="inline-start" className="text-[var(--color-phone)]" />
+              {connectedPhones.length > 0
+                ? `${connectedPhones.length} Phone Connected`
+                : 'Pair Phone'}
             </Button>
             <Button type="button" onClick={() => openNewDownload()}>
               <Plus data-icon="inline-start" />

@@ -4,11 +4,11 @@ import { LimitsDialog } from './components/LimitsDialog'
 import { NetworkBindingDialog } from './components/NetworkBindingDialog'
 import { NewDownloadDialog } from './components/NewDownloadDialog'
 import { StatusBar } from './components/StatusBar'
-import { TelegramDialog } from './components/TelegramDialog'
 import { TitleBar } from './components/TitleBar'
 import { TooltipProvider } from './components/ui/tooltip'
 import { useDownloadEvents } from './hooks/useDownloadEvents'
 import { useNetworkEvents } from './hooks/useNetworks'
+import { usePhoneEvents } from './hooks/usePhoneEvents'
 import {
   useNewDownloadShortcuts,
   useOpenedLinks,
@@ -82,6 +82,7 @@ function App(): React.JSX.Element {
   useNewDownloadShortcuts()
   useSettingsShortcuts()
   useNetworkEvents()
+  usePhoneEvents()
 
   return (
     <TooltipProvider>
@@ -93,7 +94,6 @@ function App(): React.JSX.Element {
           </div>
           <StatusBar />
           <NewDownloadDialog />
-          <TelegramDialog />
           <NetworkBindingDialog />
           <SettingsModal />
         </div>

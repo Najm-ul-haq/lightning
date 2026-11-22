@@ -1,7 +1,8 @@
 import type { SpeedUnit } from '@shared/types'
-import { Settings } from 'lucide-react'
+import { Settings, Smartphone } from 'lucide-react'
 import { useFreeSpace } from '../hooks/useFreeSpace'
 import { useAppStore } from '../store/useAppStore'
+import { usePhoneStore } from '../store/usePhoneStore'
 import { formatBytes } from '../utils/format'
 import { useFormatSpeedLimit } from '../hooks/useFormatSpeed'
 import { useDownloadSchedule } from '../hooks/useDownloadSchedule'
@@ -66,6 +67,9 @@ export function StatusBar(): React.JSX.Element {
   const setSlowMode = useAppStore((store) => store.setSlowMode)
   const openSettings = useAppStore((store) => store.openSettings)
   const destinationDir = useAppStore((store) => store.destinationDir)
+  const phoneDevices = usePhoneStore((store) => store.devices)
+  const connectedPhones = phoneDevices.filter((d) => d.connected)
+  const activePhones = phoneDevices.filter((d) => d.connected && d.verifiedCellular)
   const free = useFreeSpace(destinationDir)
 
   // Limits show by the speeds they cap (the Downloading screen, the networks menu), not here.
@@ -93,6 +97,36 @@ export function StatusBar(): React.JSX.Element {
           <TooltipContent>Limit downloads to {formatSpeedLimit(slowModeSpeed)}</TooltipContent>
         </Tooltip>
         <SpeedUnitToggle />
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                aria-label="Phone Network"
+                onClick={() => openSettings('phone')}
+                className="flex size-[26px] shrink-0 cursor-default items-center justify-center rounded-[6px] border-[0.5px] border-border bg-secondary text-[var(--text-secondary)] hover:text-foreground [-webkit-app-region:no-drag]"
+              >
+                <div className="relative">
+                  <Smartphone className="size-3.5 text-[var(--color-phone)]" />
+                  {activePhones.length > 0 ? (
+                    <span className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-emerald-500" />
+                  ) : connectedPhones.length > 0 ? (
+                    <span className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-amber-500" />
+                  ) : null}
+                </div>
+              </button>
+            }
+          />
+          <TooltipContent>
+            {activePhones.length > 0
+              ? `Phone active (${activePhones.map((p) => p.name).join(', ')})`
+              : connectedPhones.length > 0
+                ? `Phone connected (${connectedPhones.map((p) => `${p.name} - ${p.verificationReason || 'Cellular unverified'}`).join(', ')})`
+                : phoneDevices.length > 0
+                  ? `Phone offline (${phoneDevices.map((p) => p.name).join(', ')})`
+                  : 'Phone Network — click to pair phone'}
+          </TooltipContent>
+        </Tooltip>
         <ThemeToggle />
         <Tooltip>
           <TooltipTrigger

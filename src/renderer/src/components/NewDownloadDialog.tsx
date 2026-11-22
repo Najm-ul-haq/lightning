@@ -8,6 +8,7 @@ import {
   Globe,
   Lock,
   Pencil,
+  Smartphone,
   X
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -32,6 +33,8 @@ import { TorrentFileList } from './TorrentFiles'
 import { UsenetServerDialog } from './UsenetServerDialog'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip'
 import { NetworkEditPopover } from './NetworkEditPopover'
+import { Switch } from './ui/switch'
+import { usePhoneStore } from '../store/usePhoneStore'
 
 type ProbeState =
   | { status: 'idle' }
@@ -148,6 +151,9 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
   // The news server, for an NZB: undefined until it has been asked for, null when there's none.
   const [server, setServer] = useState<UsenetServer | null | undefined>(undefined)
   const [serverOpen, setServerOpen] = useState(false)
+  const [usePhone, setUsePhone] = useState(false)
+  const phoneDevices = usePhoneStore((s) => s.devices)
+  const phoneEnabled = usePhoneStore((s) => s.phoneEnabled)
   const freeSpace = useFreeSpace(destinationDir)
 
   // Opened with nothing in it: a link on the clipboard is most likely what it's for, as download
@@ -242,6 +248,33 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
     sizeToFetch > availableFreeSpace
   const multiChunkAllowed = ready !== null && ready.supportsRanges && ready.totalBytes !== null
   const isSingleStreamOnly = ready !== null && !multiChunkAllowed
+
+  const phoneIneligibleReason = !multiChunkAllowed
+    ? 'Server does not support HTTP Range requests'
+    : phoneDevices.length === 0
+      ? 'No phone paired (pair in Settings)'
+      : !phoneEnabled
+        ? 'Phone network disabled in Settings'
+        : (() => {
+            const device = phoneDevices[0]
+            const limit = networkPreferences[device.deviceId]?.dataLimit
+            const used = usage[device.deviceId] ?? 0
+            if (limit !== undefined && used >= limit) {
+              return 'Data cap reached'
+            }
+            if (!device.connected) {
+              return 'Phone offline'
+            }
+            if (!device.verifiedCellular) {
+              return device.verificationReason || 'Cellular not verified'
+            }
+            return null
+          })()
+
+  const eligiblePhone =
+    !phoneIneligibleReason && phoneEnabled
+      ? phoneDevices.find((d) => d.connected && d.verifiedCellular)
+      : undefined
 
   const detectedIds = interfaces.map((iface) => iface.id)
   // A network that has used up its data limit can't carry anything, so it can't be picked.
@@ -382,7 +415,8 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
                 ...common,
                 kind: 'http',
                 requestedUrl: probe.result.requestedUrl,
-                streamsPerNetwork: streamsChoice === 'auto' ? undefined : streamsChoice
+                streamsPerNetwork: streamsChoice === 'auto' ? undefined : streamsChoice,
+                usePhone: Boolean(usePhone && eligiblePhone)
               },
         linkId
       )
@@ -794,6 +828,40 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
               ))}
             </ToggleGroup>
             <div className="font-mono text-[11px] text-muted-foreground">per network</div>
+          </div>
+        )}
+
+        {ready && !torrent && !nzb && (
+          <div className="flex flex-col gap-1.5 rounded-lg border border-border bg-muted/20 px-3 py-2">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="flex size-7 items-center justify-center rounded-md bg-[var(--color-phone-bg)] text-[var(--color-phone-text)]">
+                  <Smartphone className="size-4" />
+                </div>
+                <div className="flex flex-col">
+                  <span className="text-[12.5px] font-medium text-foreground">
+                    Use phone mobile data
+                  </span>
+                  <span className="text-[11px] text-muted-foreground">
+                    {!phoneIneligibleReason && eligiblePhone
+                      ? `Combine with ${eligiblePhone.name} over Wi-Fi`
+                      : phoneIneligibleReason}
+                  </span>
+                </div>
+              </div>
+              <Switch
+                checked={usePhone && !phoneIneligibleReason && Boolean(eligiblePhone)}
+                disabled={Boolean(phoneIneligibleReason)}
+                onCheckedChange={setUsePhone}
+                aria-label="Use phone mobile data"
+              />
+            </div>
+            <div className="flex flex-col gap-0.5 border-t border-border/40 pt-1.5 text-[11px] text-muted-foreground/80">
+              <span>This link will be sent to your phone.</span>
+              <span className="text-[10.5px] opacity-75">
+                Phone offloading increases speed only when your home broadband is the bottleneck.
+              </span>
+            </div>
           </div>
         )}
 

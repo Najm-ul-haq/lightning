@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { tmpdir } from 'node:os'
 import { app } from 'electron'
 import { dataPeriodKey } from '../../shared/dataLimits'
 import { DEFAULT_SLOW_MODE_SPEED, type AppSettings, type DataLimitPeriod } from '../../shared/types'
@@ -83,7 +84,14 @@ export class Limits {
   }
 
   private usagePath(): string {
-    return join(app.getPath('userData'), 'network-usage.json')
+    if (process.versions?.electron) {
+      if (!app?.getPath) {
+        throw new Error('Running under Electron but app.getPath is unavailable.')
+      }
+      return join(app.getPath('userData'), 'network-usage.json')
+    }
+    const dir = process.env['PLEXO_USER_DATA'] ?? tmpdir()
+    return join(dir, 'network-usage.json')
   }
 
   /** Takes up the limits in `settings`. Slow mode, when on, stands in for the total limit. */

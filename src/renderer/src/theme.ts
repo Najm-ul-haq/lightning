@@ -1,4 +1,4 @@
-import type { NetworkInterfaceKind, NetworkPreference, NetworkPreferences } from '@shared/types'
+import type { DownloadNetworkKind, NetworkPreference, NetworkPreferences } from '@shared/types'
 
 interface KindPalette {
   solid: string
@@ -24,12 +24,13 @@ function makeKindPalette(name: string, label: string): KindPalette {
 // Teal / amber / steel per network, per the "Plexo v2" design — exact hex values live as
 // CSS custom properties (main.css) so dark mode reproduces the design precisely while light
 // mode gets a coherent, hand-tuned counterpart in the same hues.
-export const KIND_PALETTE: Record<NetworkInterfaceKind, KindPalette> = {
+export const KIND_PALETTE: Record<DownloadNetworkKind, KindPalette> = {
   wifi: makeKindPalette('wifi', 'WIFI'),
   usb: makeKindPalette('usb', 'USB'),
   ethernet: makeKindPalette('ethernet', 'ETH'),
   bridge: makeKindPalette('neutral', 'NET'),
-  other: makeKindPalette('neutral', 'NET')
+  other: makeKindPalette('neutral', 'NET'),
+  phone: makeKindPalette('phone', 'PHONE')
 }
 
 // The brand amber doubles as the USB network color, exactly as in the design.
@@ -105,19 +106,20 @@ export interface NetworkVisual extends KindPalette {
 
 // The swatch each kind's palette is tuned from (same hex in dark mode). Bridge/other have no
 // hue of their own — neutral grey reads as "offline" in charts — so they always take a free one.
-const KIND_SWATCH: Record<NetworkInterfaceKind, NetworkColorId | undefined> = {
+const KIND_SWATCH: Record<DownloadNetworkKind, NetworkColorId | undefined> = {
   wifi: 'teal',
   usb: 'amber',
   ethernet: 'steel',
   bridge: undefined,
-  other: undefined
+  other: undefined,
+  phone: 'violet'
 }
 
 /** Gives every network exactly one color, distinct from the others while swatches last: a
  * user-picked color always wins, then each network gets its kind's hue if still free, then the
  * first unused swatch — so two USB phones never both render amber. */
 export function assignNetworkColors(
-  networks: Map<string, NetworkInterfaceKind>,
+  networks: Map<string, DownloadNetworkKind>,
   preferences: NetworkPreferences
 ): Map<string, NetworkColorId> {
   // ponytail: ordered by id, so plugging in a same-kind network can shift an unpinned one's color.
@@ -149,7 +151,7 @@ export function assignNetworkColors(
  * hand-tuned light/dark palette when the color is the kind's own hue, a tint of the swatch
  * otherwise. Name is the user's custom one, else the OS one (e.g. "feth0" -> "iPhone Hotspot"). */
 export function resolveNetworkVisual(
-  kind: NetworkInterfaceKind,
+  kind: DownloadNetworkKind,
   fallbackName: string,
   preference: NetworkPreference | undefined,
   colorId: NetworkColorId

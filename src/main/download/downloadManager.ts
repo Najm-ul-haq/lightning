@@ -29,6 +29,8 @@ import {
   type HttpProbeResult,
   type NzbDownloadState,
   type NzbSegmentState,
+  type PhoneDownloadNetwork,
+  type PhoneEligibility,
   type StartDownloadRequest,
   type StartHttpDownloadRequest,
   type StartNzbDownloadRequest,
@@ -102,6 +104,7 @@ import {
   targetHost,
   StreamConnection
 } from '../network/routes'
+import { PhoneBridge } from './phone/phoneBridge'
 
 interface RuntimeFields {
   publicationPath?: string
@@ -455,6 +458,24 @@ export class DownloadManager {
   private usenetOn = true
   /** Speed and data limits, for every download together. */
   readonly limits = new Limits(() => this.limitsChanged())
+  /** Optional phone bridge connecting paired mobile devices. */
+  phoneBridge?: PhoneBridge
+
+  setPhoneBridge(bridge: PhoneBridge): void {
+    this.phoneBridge = bridge
+    bridge.on('phone-connected', () => this.onPhoneStateChanged())
+    bridge.on('phone-disconnected', () => this.onPhoneStateChanged())
+    bridge.on('phone-updated', () => this.onPhoneStateChanged())
+  }
+
+  private onPhoneStateChanged(): void {
+    for (const runtime of this.downloads.values()) {
+      const { status } = runtime.state
+      if (status !== 'downloading' && status !== 'paused' && status !== 'queued') continue
+      this.reconcile(runtime)
+      this.scheduleUpdate(runtime)
+    }
+  }
 
   constructor(
     private getWindow: () => BrowserWindow | null,
@@ -710,7 +731,8 @@ export class DownloadManager {
       failNetwork: (network, message) => this.failNetwork(runtime, network, message),
       scheduleUpdate: () => this.scheduleUpdate(runtime),
       getProxyForInterface: (networkId) => this.networkPreferences[networkId]?.proxy,
-      refreshLink: () => this.refreshLink(runtime)
+      refreshLink: () => this.refreshLink(runtime),
+      phoneBlockFetcher: this.phoneBridge
     }
     const runtime: HttpDownloadRuntime = Object.assign(target, this.runtimeFields(), {
       kind: 'http' as const,
@@ -1301,7 +1323,46 @@ export class DownloadManager {
         requestPayload.destinationDir,
         requestPayload.suggestedFileName
       )
-      const networks = available.map((iface) => newHttpNetwork(iface, usable.includes(iface)))
+      let phoneEligibility: PhoneEligibility | undefined
+      const phoneNetworks: PhoneDownloadNetwork[] = []
+      if (requestPayload.usePhone && this.phoneBridge) {
+        phoneEligibility = this.phoneBridge.checkDownloadEligibility({
+          supportsRanges: requestPayload.supportsRanges,
+          totalBytes: requestPayload.totalBytes
+        })
+        const allPhones = this.phoneBridge.listPhones()
+        for (const phone of allPhones) {
+          const capReached = this.limits.limitReached(phone.deviceId)
+          const net = this.phoneBridge.createPhoneNetwork(phone, true)
+          if (!phone.connected) {
+            net.status = 'offline'
+            net.error = 'Phone offline'
+          } else if (!phone.verifiedCellular) {
+            net.status = 'failed'
+            net.error = phone.verificationReason ?? 'Cellular unverified'
+          } else if (capReached) {
+            net.status = 'limit'
+            net.error = 'Data cap reached'
+          } else if (!phoneEligibility.eligible) {
+            net.status = 'failed'
+            net.error = phoneEligibility.reason ?? 'No Range support'
+          } else {
+            net.status = 'on'
+            net.error = undefined
+          }
+          phoneNetworks.push(net)
+        }
+        if (!phoneEligibility.eligible) {
+          this.phoneBridge.logger.log('ineligible', {
+            deviceId: 'all',
+            reason: phoneEligibility.reason ?? 'Download ineligible for phone'
+          })
+        }
+      }
+      const networks: HttpDownloadNetwork[] = [
+        ...available.map((iface) => newHttpNetwork(iface, usable.includes(iface))),
+        ...phoneNetworks
+      ]
       if (!splittable(requestPayload)) {
         for (const network of networks) network.enabled &&= network.id === usable[0].id
         for (const network of networks) network.status = network.enabled ? 'on' : 'off'
@@ -1324,6 +1385,8 @@ export class DownloadManager {
         totalBlocks: blocks.length,
         blockSizeBytes,
         startedAt: Date.now(),
+        usePhone: requestPayload.usePhone,
+        phoneEligibility,
         ...(requestPayload.browser && {
           fromBrowser: requestPayload.browser.name ?? 'your browser'
         })
@@ -2413,6 +2476,7 @@ export class DownloadManager {
       if (state.kind === 'http' || state.kind === 'nzb') {
         state.networks = state.networks.filter(
           (network) =>
+            network.kind === 'phone' ||
             network.enabled ||
             network.bytesDownloaded > 0 ||
             present.some((iface) => iface.id === network.id) ||
@@ -2447,7 +2511,57 @@ export class DownloadManager {
       }
     }
 
+    if (state.usePhone && this.phoneBridge && (state.kind === 'http' || state.kind === 'nzb')) {
+      const phones = this.phoneBridge.listPhones()
+      for (const phone of phones) {
+        if (!state.networks.some((network) => network.id === phone.deviceId)) {
+          state.networks.push(this.phoneBridge.createPhoneNetwork(phone, true))
+        }
+      }
+    }
+
     for (const network of state.networks) {
+      if (network.kind === 'phone') {
+        const phone = this.phoneBridge?.getPhone(network.id)
+        if (phone) {
+          network.label = phone.name
+        }
+        const isConnected = phone?.connected ?? false
+        const isEligible = phone?.verifiedCellular ?? false
+        const capReached = this.limits.limitReached(network.id)
+        const supportsRanges =
+          runtime.requestPayload.supportsRanges &&
+          (runtime.requestPayload.totalBytes ?? 0) > 0
+
+        let status: NetworkStatus
+        let error: string | undefined
+
+        if (!network.enabled) {
+          status = 'off'
+          error = undefined
+        } else if (!isConnected) {
+          status = 'offline'
+          error = 'Phone offline'
+        } else if (!isEligible) {
+          status = 'failed'
+          error = phone?.verificationReason ?? 'Cellular unverified'
+        } else if (capReached) {
+          status = 'limit'
+          error = 'Data cap reached'
+        } else if (!supportsRanges) {
+          status = 'failed'
+          error = 'No Range support'
+        } else {
+          status = 'on'
+          error = undefined
+        }
+
+        if (status !== network.status || error !== network.error) {
+          network.status = status
+          network.error = error
+        }
+        continue
+      }
       const iface = this.networks.find(network.id)
       if (iface) {
         network.label = iface.displayName

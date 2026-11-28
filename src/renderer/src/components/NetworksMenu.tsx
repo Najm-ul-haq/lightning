@@ -1,15 +1,27 @@
 import { ChevronDown, ChevronRight, CircleOff, Smartphone } from 'lucide-react'
 import { useState } from 'react'
+import type { PhoneTransportStatusInfo } from '@shared/types'
 import { useNetworkUsage } from '../hooks/useNetworks'
 import { useNetworkVisuals } from '../hooks/useNetworkVisuals'
 import { useAppStore } from '../store/useAppStore'
 import { usePhoneStore } from '../store/usePhoneStore'
 import { useFormatSpeed, useFormatSpeedLimit } from '../hooks/useFormatSpeed'
-import { formatDataUsage } from '../utils/format'
+import { formatBytes, formatDataUsage } from '../utils/format'
 import { NetworkEditPopover } from './NetworkEditPopover'
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
 import { Button } from './ui/button'
 import { TruncatedText } from './TruncatedText'
+
+function phoneTransportLabel(transport: PhoneTransportStatusInfo['transport']): string {
+  switch (transport) {
+    case 'wifi':
+      return 'Phone Wi-Fi'
+    case 'ethernet':
+      return 'Phone Ethernet'
+    default:
+      return 'Phone Cellular'
+  }
+}
 
 /** Every network the computer has, one row each: on the left what it is (its name, the system's
  * name for it, the limits set on it), on the right what it's doing (its speed). Which
@@ -27,7 +39,7 @@ export function NetworksMenu({
   const downloads = useAppStore((store) => store.downloads)
   const networkVisual = useNetworkVisuals()
   const phoneDevices = usePhoneStore((store) => store.devices)
-  const activePhones = phoneDevices.filter((d) => d.connected && d.verifiedCellular)
+  const phoneEnabled = usePhoneStore((store) => store.phoneEnabled)
   const [open, setOpen] = useState(false)
   const usage = useNetworkUsage(open)
 
@@ -39,8 +51,29 @@ export function NetworksMenu({
       speeds.set(network.id, (speeds.get(network.id) ?? 0) + network.speedBytesPerSec)
     }
   }
+
+  const phoneTransportRows = phoneDevices.flatMap((phone) => {
+    const list: PhoneTransportStatusInfo[] =
+      phone.transports && phone.transports.length > 0
+        ? phone.transports
+        : [
+            {
+              transport: 'cellular',
+              networkId: phone.deviceId,
+              available: phone.connected,
+              verified: phone.verifiedCellular,
+              reason: phone.verificationReason,
+              publicIp: phone.cellularIp
+            }
+          ]
+    return list.map((t) => ({ phone, transport: t }))
+  })
+  const verifiedPhoneCount = phoneEnabled
+    ? phoneTransportRows.filter((row) => row.phone.connected && row.transport.verified).length
+    : 0
+
   const total = [...speeds.values()].reduce((sum, speed) => sum + speed, 0)
-  const totalActiveNetworks = interfaces.length + activePhones.length
+  const totalActiveNetworks = interfaces.length + verifiedPhoneCount
   const networkLabel =
     totalActiveNetworks === 0
       ? 'No network'
@@ -62,20 +95,23 @@ export function NetworksMenu({
           <CircleOff className="size-3.5 text-[var(--color-danger)]" aria-hidden />
         ) : (
           <span className="flex gap-1" aria-hidden>
-            {interfaces.slice(0, 4 - Math.min(1, activePhones.length)).map((iface) => (
+            {interfaces.slice(0, 4 - Math.min(2, verifiedPhoneCount)).map((iface) => (
               <span
                 key={iface.id}
                 className="size-2 rounded-full"
                 style={{ background: networkVisual(iface.id, iface.kind, iface.displayName).solid }}
               />
             ))}
-            {activePhones.slice(0, 1).map((phone) => (
-              <span
-                key={phone.deviceId}
-                className="size-2 rounded-full"
-                style={{ background: 'var(--color-phone)' }}
-              />
-            ))}
+            {phoneTransportRows
+              .filter((r) => phoneEnabled && r.phone.connected && r.transport.verified)
+              .slice(0, 2)
+              .map((row) => (
+                <span
+                  key={row.transport.networkId}
+                  className="size-2 rounded-full"
+                  style={{ background: 'var(--color-phone)' }}
+                />
+              ))}
           </span>
         )}
         {totalActiveNetworks === 0 ? (
@@ -104,6 +140,8 @@ export function NetworksMenu({
           const dataLimit = preference?.dataLimit
           const reached = dataLimit !== undefined && used >= dataLimit
           const speed = speeds.get(iface.id) ?? 0
+          const internetDown = iface.diagnostics?.internetReachable === false
+          const ineligibleReason = iface.diagnostics?.ineligibleReason
           const lineClass =
             'col-start-2 col-span-2 truncate font-mono text-[11px] text-muted-foreground'
           return (
@@ -113,7 +151,10 @@ export function NetworksMenu({
               // the pencil and the badge sit above it and do their own thing.
               className="group relative grid grid-cols-[8px_minmax(0,1fr)_auto_16px] items-center gap-x-3 gap-y-1 border-b-[0.5px] border-border px-4 py-3 hover:bg-muted"
             >
-              <span className="size-2 rounded-full" style={{ background: visual.solid }} />
+              <span
+                className="size-2 rounded-full"
+                style={{ background: internetDown ? 'var(--color-usb)' : visual.solid }}
+              />
               <div className="flex min-w-0 items-center gap-1.5">
                 <span className="truncate text-[13.5px] font-medium">{visual.name}</span>
                 <span className="relative z-10 flex">
@@ -135,12 +176,20 @@ export function NetworksMenu({
                 style={
                   reached
                     ? { color: 'var(--color-danger)' }
-                    : speed > 0
-                      ? { color: visual.text }
-                      : undefined
+                    : internetDown
+                      ? { color: 'var(--color-usb-text)' }
+                      : speed > 0
+                        ? { color: visual.text }
+                        : undefined
                 }
               >
-                {reached ? 'Paused' : speed > 0 ? formatSpeed(speed) : 'Idle'}
+                {reached
+                  ? 'Paused'
+                  : internetDown
+                    ? 'No internet'
+                    : speed > 0
+                      ? formatSpeed(speed)
+                      : 'Idle'}
               </div>
               <button
                 type="button"
@@ -155,6 +204,14 @@ export function NetworksMenu({
               </button>
               {/* A line per limit set on it, as short as it can be said; none, and the row is one
                   line. "Limit", not "Max": a max reads as what the network can do. */}
+              {internetDown && ineligibleReason && (
+                <div className={lineClass} style={{ color: 'var(--color-usb-text)' }}>
+                  {ineligibleReason}
+                </div>
+              )}
+              {used > 0 && dataLimit === undefined && (
+                <div className={lineClass}>Downloaded {formatBytes(used)}</div>
+              )}
               {speedLimit !== undefined && (
                 <div className={lineClass}>Limit {formatSpeedLimit(speedLimit)}</div>
               )}
@@ -165,7 +222,9 @@ export function NetworksMenu({
                   className="col-span-2 col-start-2 flex items-center gap-3 font-mono text-[11px] text-muted-foreground"
                   style={reached ? { color: 'var(--color-danger)' } : undefined}
                 >
-                  <span className="shrink-0">{formatDataUsage(used, dataLimit)}</span>
+                  <span className="shrink-0">
+                    {formatDataUsage(used, dataLimit)} · {formatBytes(Math.max(0, dataLimit - used))} left
+                  </span>
                   <span className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-foreground/10">
                     <span
                       className="block h-full rounded-full"
@@ -210,35 +269,45 @@ export function NetworksMenu({
             </button>
           </div>
         ) : (
-          phoneDevices.map((phone) => {
+          phoneTransportRows.map(({ phone, transport }) => {
+            const netId = transport.networkId
             const isOnline = phone.connected
-            const isVerified = phone.verifiedCellular
-            const preference = preferences[phone.deviceId]
-            const used = usage[phone.deviceId] ?? 0
+            const isVerified = transport.verified
+            const preference = preferences[netId]
+            const used = usage[netId] ?? 0
             const speedLimit = preference?.speedLimit
             const dataLimit = preference?.dataLimit
             const reached = dataLimit !== undefined && used >= dataLimit
-            const speed = speeds.get(phone.deviceId) ?? 0
-            const isUsable = isOnline && isVerified && !reached
+            const speed = speeds.get(netId) ?? 0
+            const isUsable = phoneEnabled && isOnline && isVerified && !reached
 
             let reason: string | null = null
             let statusText = 'Idle'
-            if (!isOnline) {
+            if (!phoneEnabled) {
+              statusText = 'Disabled'
+              reason = 'Phone network disabled in Settings'
+            } else if (!isOnline) {
               statusText = 'Offline'
               reason = 'Offline'
+            } else if (transport.sameWan) {
+              statusText = 'Same WAN'
+              reason = 'Shares PC Wi-Fi WAN — rejected'
+            } else if (!transport.available) {
+              statusText = 'Unavailable'
+              reason = transport.reason || `${phoneTransportLabel(transport.transport)} unavailable`
             } else if (!isVerified) {
-              statusText = 'Cellular unverified'
-              reason = phone.verificationReason || 'Cellular unverified'
+              statusText = 'Unverified'
+              reason = transport.reason || `${phoneTransportLabel(transport.transport)} unverified`
             } else if (reached) {
               statusText = 'Paused'
               reason = 'Data cap reached'
             } else if (speed > 0) {
               statusText = formatSpeed(speed)
             } else {
-              statusText = 'Online'
+              statusText = 'Validated'
             }
 
-            const dotColor = !isOnline
+            const dotColor = !isOnline || !phoneEnabled
               ? 'var(--color-neutral)'
               : reached
                 ? 'var(--color-danger)'
@@ -246,18 +315,14 @@ export function NetworksMenu({
                   ? 'var(--color-usb)'
                   : 'var(--color-phone)'
 
-            const badgeText = !isOnline
-              ? 'Offline'
-              : isVerified
-                ? 'Cellular'
-                : 'Cellular unverified'
+            const badgeText = phoneTransportLabel(transport.transport)
 
             const lineClass =
               'col-start-2 col-span-2 truncate font-mono text-[11px] text-muted-foreground'
 
             return (
               <div
-                key={phone.deviceId}
+                key={netId}
                 className="group relative grid grid-cols-[8px_minmax(0,1fr)_auto_16px] items-center gap-x-3 gap-y-1 border-b-[0.5px] border-border px-4 py-3 hover:bg-muted"
               >
                 <span className="size-2 rounded-full" style={{ background: dotColor }} />
@@ -289,7 +354,7 @@ export function NetworksMenu({
                 </div>
                 <button
                   type="button"
-                  aria-label={`${phone.name} limits`}
+                  aria-label={`${phone.name} ${badgeText} limits`}
                   className="text-muted-foreground outline-none group-hover:text-foreground after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset"
                   onClick={() => {
                     setOpen(false)
@@ -301,10 +366,13 @@ export function NetworksMenu({
                 {reason && !isUsable && (
                   <div
                     className={lineClass}
-                    style={isOnline ? { color: 'var(--color-usb-text)' } : undefined}
+                    style={isOnline && phoneEnabled ? { color: 'var(--color-usb-text)' } : undefined}
                   >
                     {reason}
                   </div>
+                )}
+                {used > 0 && dataLimit === undefined && (
+                  <div className={lineClass}>Downloaded {formatBytes(used)}</div>
                 )}
                 {speedLimit !== undefined && (
                   <div className={lineClass}>Limit {formatSpeedLimit(speedLimit)}</div>
@@ -314,7 +382,9 @@ export function NetworksMenu({
                     className="col-span-2 col-start-2 flex items-center gap-3 font-mono text-[11px] text-muted-foreground"
                     style={reached ? { color: 'var(--color-danger)' } : undefined}
                   >
-                    <span className="shrink-0">{formatDataUsage(used, dataLimit)}</span>
+                    <span className="shrink-0">
+                      {formatDataUsage(used, dataLimit)} · {formatBytes(Math.max(0, dataLimit - used))} left
+                    </span>
                     <span className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-foreground/10">
                       <span
                         className="block h-full rounded-full"

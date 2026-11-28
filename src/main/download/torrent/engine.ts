@@ -83,7 +83,7 @@ export async function storeNamed(
 }
 
 /**
- * A webtorrent client set up for Plexo:
+ * A webtorrent client set up for Lightning:
  * - uTP is off: its UDP sockets can't be pinned to a network the way `connect` pins TCP ones.
  * - Web seeds are off: webtorrent fetches them over HTTP itself, again past `connect`.
  * - WebRTC is off: those peers bypass the TCP hook too. The simple-peer patch also removes
@@ -91,20 +91,21 @@ export async function storeNamed(
  * - No port mapping (UPnP, NAT-PMP) and no local peer discovery: nothing beyond the peers.
  */
 export async function createClient(
-  options: Pick<ClientOptions, 'connect' | 'maxConns'> = {}
+  options: Pick<ClientOptions, 'connect' | 'maxConns' | 'tracker' | 'dht'> = {}
 ): Promise<WebTorrent> {
   const Client = await loadWebTorrent()
+  const defaultDht =
+    testKnobs.torrentDht && testKnobs.torrentDhtBootstrap
+      ? { bootstrap: testKnobs.torrentDhtBootstrap }
+      : testKnobs.torrentDht
   return new Client({
     utp: false,
     webSeeds: false,
-    tracker: { wrtc: false },
     natUpnp: false,
     natPmp: false,
     lsd: false,
-    dht:
-      testKnobs.torrentDht && testKnobs.torrentDhtBootstrap
-        ? { bootstrap: testKnobs.torrentDhtBootstrap }
-        : testKnobs.torrentDht,
-    ...options
+    ...options,
+    tracker: { wrtc: false, ...(typeof options.tracker === 'object' ? options.tracker : {}) },
+    dht: options.dht !== undefined ? options.dht : defaultDht
   })
 }

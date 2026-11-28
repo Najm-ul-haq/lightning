@@ -1,4 +1,4 @@
-package com.plexo.phone
+package com.lightning.phone
 
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -24,7 +24,7 @@ class KeystoreManager(private val prefs: android.content.SharedPreferences) {
 
     companion object {
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
-        private const val KEY_ALIAS = "plexo_phone_master_key"
+        private const val KEY_ALIAS = "lightning_phone_master_key"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val IV_LENGTH = 12
         private const val TAG_LENGTH_BITS = 128

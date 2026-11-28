@@ -16,23 +16,24 @@ export function useBridgeEvents(): void {
   const setAllowRoaming = useConnectionStore((s) => s.setAllowRoaming)
   const setWifiStatus = useConnectionStore((s) => s.setWifiStatus)
   const setCellularStatus = useConnectionStore((s) => s.setCellularStatus)
+  const setCellularVerified = useConnectionStore((s) => s.setCellularVerified)
   const addDiagnostic = useConnectionStore((s) => s.addDiagnostic)
 
   useEffect(() => {
-    const wifiSub = DeviceEventEmitter.addListener('plexo_wifi_status', (event: any) => {
-      console.log('[NativeBridge] plexo_wifi_status:', event)
+    const wifiSub = DeviceEventEmitter.addListener('lightning_wifi_status', (event: any) => {
+      console.log('[NativeBridge] lightning_wifi_status:', event)
       setWifiStatus(Boolean(event?.acquired))
       addDiagnostic(`Wi-Fi ${event?.acquired ? 'network acquired' : 'network unavailable'}`)
     })
 
-    const cellSub = DeviceEventEmitter.addListener('plexo_cellular_status', (event: any) => {
-      console.log('[NativeBridge] plexo_cellular_status:', event)
+    const cellSub = DeviceEventEmitter.addListener('lightning_cellular_status', (event: any) => {
+      console.log('[NativeBridge] lightning_cellular_status:', event)
       setCellularStatus(Boolean(event?.acquired), String(event?.reason ?? ''))
       addDiagnostic(event?.acquired ? 'Cellular network acquired' : `Cellular unavailable${event?.reason ? `: ${event.reason}` : ''}`)
     })
 
-    const statusSub = DeviceEventEmitter.addListener('plexo_status', (event: any) => {
-      console.log('[NativeBridge] plexo_status:', event)
+    const statusSub = DeviceEventEmitter.addListener('lightning_status', (event: any) => {
+      console.log('[NativeBridge] lightning_status:', event)
       if (event?.status) {
         setStatus(event.status as ConnectionStatus)
         addDiagnostic(`Connection ${String(event.status)}`)
@@ -48,15 +49,15 @@ export function useBridgeEvents(): void {
       }
     })
 
-    const authSub = DeviceEventEmitter.addListener('plexo_auth_success', (event: any) => {
-      console.log('[NativeBridge] plexo_auth_success:', event)
+    const authSub = DeviceEventEmitter.addListener('lightning_auth_success', (event: any) => {
+      console.log('[NativeBridge] lightning_auth_success:', event)
       setStatus('connected')
       setError(null)
       addDiagnostic('Desktop authenticated')
     })
 
-    const capsSub = DeviceEventEmitter.addListener('plexo_capabilities', (event: any) => {
-      console.log('[NativeBridge] plexo_capabilities:', event)
+    const capsSub = DeviceEventEmitter.addListener('lightning_capabilities', (event: any) => {
+      console.log('[NativeBridge] lightning_capabilities:', event)
       setCapabilities({
         cellularAvailable: Boolean(event?.cellularAvailable),
         publicIpCellular: event?.publicIpCellular ?? null,
@@ -65,7 +66,7 @@ export function useBridgeEvents(): void {
       addDiagnostic(event?.cellularAvailable ? 'Cellular capability available' : 'Cellular capability unavailable')
     })
 
-    const progSub = DeviceEventEmitter.addListener('plexo_progress', (event: any) => {
+    const progSub = DeviceEventEmitter.addListener('lightning_progress', (event: any) => {
       const speed = Number(event?.speed ?? 0)
       const bytes = Number(event?.bytes ?? 0)
       setProgress(speed, bytes)
@@ -74,10 +75,18 @@ export function useBridgeEvents(): void {
       }
     })
 
-    const roamSub = DeviceEventEmitter.addListener('plexo_roaming', (event: any) => {
-      console.log('[NativeBridge] plexo_roaming:', event)
+    const roamSub = DeviceEventEmitter.addListener('lightning_roaming', (event: any) => {
+      console.log('[NativeBridge] lightning_roaming:', event)
       setAllowRoaming(Boolean(event?.allowRoaming))
       addDiagnostic(`Roaming ${event?.allowRoaming ? 'allowed' : 'blocked'}`)
+    })
+
+    const verifSub = DeviceEventEmitter.addListener('lightning_verification', (event: any) => {
+      console.log('[NativeBridge] lightning_verification:', event)
+      const verified = Boolean(event?.verified)
+      const reason = event?.reason ? String(event.reason) : null
+      setCellularVerified(verified, reason)
+      addDiagnostic(verified ? 'Cellular verified by desktop' : `Cellular unverified: ${reason ?? 'Unknown'}`)
     })
 
     return () => {
@@ -88,6 +97,7 @@ export function useBridgeEvents(): void {
       capsSub.remove()
       progSub.remove()
       roamSub.remove()
+      verifSub.remove()
     }
-  }, [setStatus, setError, setServerInfo, setCapabilities, setProgress, updateDailyUsage, setAllowRoaming, setWifiStatus, setCellularStatus, addDiagnostic])
+  }, [setStatus, setError, setServerInfo, setCapabilities, setProgress, updateDailyUsage, setAllowRoaming, setWifiStatus, setCellularStatus, setCellularVerified, addDiagnostic])
 }

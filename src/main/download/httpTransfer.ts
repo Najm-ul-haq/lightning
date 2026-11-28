@@ -69,7 +69,7 @@ interface Attempt {
   /** Aborts this request alone; ChunkRuntime.controller aborts the whole stream. */
   abort: AbortController
   abortReason: AbortReason | null
-  /** What the server's answer cost, for diagnosing slow connections (see PLEXO_DEBUG). */
+  /** What the server's answer cost, for diagnosing slow connections (see LIGHTNING_DEBUG). */
   response: { ttfbMs: number; reusedSocket: boolean } | null
 }
 
@@ -120,10 +120,10 @@ interface ChunkRuntime {
   retiring: boolean
 }
 
-// Set PLEXO_DEBUG=1 to log every request's outcome, how long the server took to answer and
+// Set LIGHTNING_DEBUG=1 to log every request's outcome, how long the server took to answer and
 // whether it reused a warm connection — what it takes to tell one slow connection from a slow path.
-const debug: (...args: unknown[]) => void = process.env['PLEXO_DEBUG']
-  ? (...args) => console.debug('[plexo]', ...args)
+const debug: (...args: unknown[]) => void = process.env['LIGHTNING_DEBUG']
+  ? (...args) => console.debug('[lightning]', ...args)
   : () => {}
 
 const MAX_CHUNK_RETRIES = 5
@@ -848,7 +848,7 @@ export class HttpTransfer implements Transfer {
 
   private isPhoneNetwork(networkId: string): boolean {
     const net = this.runtime.state.networks.find((n) => n.id === networkId)
-    return net?.kind === 'phone' || networkId.startsWith('phone:')
+    return net?.kind === 'phone' || networkId.startsWith('phone:') || networkId.startsWith('phone-')
   }
 
   private onNetworkProgress(chunk: HttpStreamState, self: ChunkRuntime, deltaBytes: number): void {
@@ -1432,7 +1432,7 @@ export class HttpTransfer implements Transfer {
                 const desktopSpeed = self.lastBlockSpeed || chunk.speedBytesPerSec
                 const isSlow =
                   elapsed >= testKnobs.hedgeAfterMs ||
-                  (elapsed >= 500 && desktopSpeed > 0 && phoneSpeed < desktopSpeed * 0.25)
+                  (elapsed >= 8000 && desktopSpeed > 0 && phoneSpeed < desktopSpeed * 0.25)
                 if (isSlow) {
                   this.abortAttempt(att, 'refresh')
                   await delay(50, self.wait)

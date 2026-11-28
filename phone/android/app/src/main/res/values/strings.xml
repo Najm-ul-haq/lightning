@@ -1,3 +1,2 @@
-<resources>
-    <string name="app_name">Plexo Phone</string>
-</resources>
+<?xml version="1.0" encoding="utf-8"?>
+<resources><string name="app_name">Lightning</string></resources>

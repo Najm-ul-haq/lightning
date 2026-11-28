@@ -29,13 +29,13 @@ Inventory covers the current `App`, `PairScreen`, and `StatusScreen` UI and the 
 | Brand strings from `BRAND` | KEEP | Product naming must remain sourced only from brand configuration. |
 | Existing Zustand store and native bridge events | KEEP | Continue rendering state from the established store/event path. |
 
-The current phone UI does not have a Settings, Help, or Diagnostics screen. These are not added as pages: help and a rolling event-backed connection history live in the Home Details sheet. The Android `PlexoConn` step logs are currently Logcat-only and no native API exposes them to JS; Details will show the sequence inferred from the existing bridge events and the last error from the existing store. This keeps the native engine untouched.
+The current phone UI does not have a Settings, Help, or Diagnostics screen. These are not added as pages: help and a rolling event-backed connection history live in the Home Details sheet. The Android `LightningConn` step logs are currently Logcat-only and no native API exposes them to JS; Details will show the sequence inferred from the existing bridge events and the last error from the existing store. This keeps the native engine untouched.
 
 ## Desktop reference and visual extraction
 
 Reviewed `src/renderer/src/theme.ts`, `src/renderer/src/assets/main.css`, `PhoneDeviceCard.tsx`, `PhoneNetworkPage.tsx`, `PhonePairingDialog.tsx`, `NetworkRow.tsx`, and `e2e/screenshots/{1-pairing-dialog,2-phone-connected,3-download-phone-row,4-phone-revoked}.png`.
 
-- **Colors:** Plexo surfaces use Catppuccin-like light neutrals (`#eff1f5`, `#e6e9ef`) and dark graphite (`#181825`, `#1e1e2e`). Phone accent is violet: light `#6c5ac4` / tint `#f3f0fc` / border `#d4ccf7` / text `#514299`; dark `#9c8fd6` / tint `#2b2540` / border `#473e6b` / text `#beb5ec`. Success uses emerald, caution amber, errors red.
+- **Colors:** Lightning surfaces use Catppuccin-like light neutrals (`#eff1f5`, `#e6e9ef`) and dark graphite (`#181825`, `#1e1e2e`). Phone accent is violet: light `#6c5ac4` / tint `#f3f0fc` / border `#d4ccf7` / text `#514299`; dark `#9c8fd6` / tint `#2b2540` / border `#473e6b` / text `#beb5ec`. Success uses emerald, caution amber, errors red.
 - **Typography:** Manrope for interface text; Roboto Mono for numeric stats, IP addresses, counters, and diagnostic timestamps. Desktop uses 14px device names, 10–12px secondary labels, and 11–12px metrics. Phone sizes are scaled for legibility and obey system font scaling.
 - **Spacing and shape:** 8px base rhythm, 12–16px card padding, 8px standard radius (12px for larger cards), thin neutral borders, restrained tinted surfaces.
 - **Card / badge style:** compact bordered cards. Status is a small colored dot beside Online/Offline. Verified uses a green check badge; unverified uses an amber warning icon and short label. Tapping the badge reveals both network IPs.
@@ -106,6 +106,6 @@ No dependencies planned. No icon library is needed for the few line icons; use s
 ## Risks
 
 - The native bridge had cap write but no read operation and no true unpair action. Two narrow bridge methods now expose saved daily-cap/usage values and stop the service while deleting the app's encrypted pairing fields; transfer and connection logic are unchanged.
-- The current native engine exposes step logs only through `Log.*` tagged `PlexoConn`. The Details history can accurately summarize existing store/event transitions and the last error, but cannot display raw Logcat lines without a new native bridge API, which is outside the UI-only scope.
+- The current native engine exposes step logs only through `Log.*` tagged `LightningConn`. The Details history can accurately summarize existing store/event transitions and the last error, but cannot display raw Logcat lines without a new native bridge API, which is outside the UI-only scope.
 - Runtime notification permission is requested at pairing time; denial must remain visible and not be mistaken for successful background setup.
 - Device screenshots and real-device availability depend on ADB/device connectivity. The requested Gradle install and screenshot capture will be attempted after implementation.

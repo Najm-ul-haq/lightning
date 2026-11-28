@@ -1,4 +1,4 @@
-package com.plexo.phone
+package com.lightning.phone
 
 import android.content.Context
 import android.os.Build
@@ -16,21 +16,21 @@ import java.util.UUID
 class PhoneModule(private val reactContext: ReactApplicationContext) :
     ReactContextBaseJavaModule(reactContext) {
 
-    override fun getName(): String = "PlexoPhone"
+    override fun getName(): String = "LightningPhone"
 
     override fun getConstants(): MutableMap<String, Any> = mutableMapOf("debugBuild" to BuildConfig.DEBUG)
 
     @ReactMethod
     fun getDebugPreviewState(promise: Promise) {
-        promise.resolve(if (BuildConfig.DEBUG) currentActivity?.intent?.getStringExtra("plexo_preview_state") else null)
+        promise.resolve(if (BuildConfig.DEBUG) currentActivity?.intent?.getStringExtra("lightning_preview_state") else null)
     }
 
-    private val prefs = reactContext.getSharedPreferences("plexo_phone_prefs", Context.MODE_PRIVATE)
+    private val prefs = reactContext.getSharedPreferences("lightning_phone_prefs", Context.MODE_PRIVATE)
     private val keystore = KeystoreManager(prefs)
     private val dataCapManager = DataCapManager(prefs)
 
     private val networkEngine = NetworkEngine(reactContext) { eventName, params ->
-        if (eventName == "plexo_auth_success") {
+        if (eventName == "lightning_auth_success") {
             val secret = params["deviceSecret"] as? String
             if (secret != null) {
                 keystore.encrypt("device_secret", secret)
@@ -91,7 +91,37 @@ class PhoneModule(private val reactContext: ReactApplicationContext) :
                 promise.reject("INVALID_PAYLOAD", "No server IP addresses found in QR code")
                 return
             }
-            val host = addresses.getString(0)
+            var host = addresses.getString(0)
+            if (addresses.length() > 1) {
+                try {
+                    val cm = reactContext.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+                    var wifiIp: String? = null
+                    if (cm != null) {
+                        @Suppress("DEPRECATION")
+                        for (net in cm.allNetworks) {
+                            val caps = cm.getNetworkCapabilities(net) ?: continue
+                            if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)) {
+                                val lp = cm.getLinkProperties(net)
+                                val v4 = lp?.linkAddresses?.map { it.address }?.firstOrNull { it is java.net.Inet4Address && !it.isLoopbackAddress }
+                                if (v4 != null) {
+                                    wifiIp = v4.hostAddress
+                                    break
+                                }
+                            }
+                        }
+                    }
+                    if (wifiIp != null && wifiIp.contains(".")) {
+                        val prefix = wifiIp.substringBeforeLast(".") + "."
+                        for (i in 0 until addresses.length()) {
+                            val candidate = addresses.getString(i)
+                            if (candidate.startsWith(prefix)) {
+                                host = candidate
+                                break
+                            }
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
             val port = json.getInt("port")
             val token = json.getString("token")
             val fingerprint = json.optString("certFingerprint", "")
@@ -187,6 +217,8 @@ class PhoneModule(private val reactContext: ReactApplicationContext) :
             val port = keystore.decrypt("server_port")
             val name = keystore.decrypt("server_name")
             val hasSecret = keystore.decrypt("device_secret") != null
+            val isSimulated = reactContext.getSharedPreferences("lightning_prefs", android.content.Context.MODE_PRIVATE)
+                .getBoolean("simulate_cellular", false)
 
             val map = Arguments.createMap().apply {
                 putString("serverHost", host)
@@ -195,6 +227,7 @@ class PhoneModule(private val reactContext: ReactApplicationContext) :
                 putBoolean("isPaired", hasSecret)
                 putDouble("dailyCapBytes", dataCapManager.getDailyCap().toDouble())
                 putDouble("dailyBytesUsed", dataCapManager.getBytesUsed().toDouble())
+                putBoolean("simulateCellular", isSimulated)
             }
             promise.resolve(map)
         } catch (e: Exception) {
@@ -208,7 +241,7 @@ class PhoneModule(private val reactContext: ReactApplicationContext) :
             networkEngine.stop()
             PhoneForegroundService.stop(reactContext)
             dataCapManager.stopMidnightReset()
-            sendEvent("plexo_status", mapOf("status" to "disconnected"))
+            sendEvent("lightning_status", mapOf("status" to "disconnected"))
             promise.resolve(null)
         } catch (e: Exception) {
             promise.reject("DISCONNECT_ERROR", e.message, e)
@@ -224,7 +257,7 @@ class PhoneModule(private val reactContext: ReactApplicationContext) :
             dataCapManager.stopMidnightReset()
             listOf("server_host", "server_port", "server_name", "cert_fingerprint", "device_secret", "pairing_token")
                 .forEach { keystore.delete(it) }
-            sendEvent("plexo_status", mapOf("status" to "disconnected"))
+            sendEvent("lightning_status", mapOf("status" to "disconnected"))
             promise.resolve(null)
         } catch (e: Exception) {
             promise.reject("UNPAIR_ERROR", e.message, e)
@@ -238,6 +271,16 @@ class PhoneModule(private val reactContext: ReactApplicationContext) :
             promise.resolve(null)
         } catch (e: Exception) {
             promise.reject("ROAMING_ERROR", e.message, e)
+        }
+    }
+
+    @ReactMethod
+    fun setSimulateCellular(simulate: Boolean, promise: Promise) {
+        try {
+            networkEngine.setSimulateCellular(simulate)
+            promise.resolve(null)
+        } catch (e: Exception) {
+            promise.reject("SIMULATE_ERROR", e.message, e)
         }
     }
 

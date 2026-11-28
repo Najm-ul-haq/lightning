@@ -17,9 +17,9 @@ export function usePhoneEvents(): void {
     void loadDevices()
     void loadUsage()
 
-    const unsubDeviceChanged = window.plexo.onPhoneDeviceChanged(receiveDeviceChanged)
-    const unsubPaired = window.plexo.onPhonePaired(receivePaired)
-    const unsubActivity = window.plexo.onPhoneActivity(receiveActivity)
+    const unsubDeviceChanged = window.lightning.onPhoneDeviceChanged(receiveDeviceChanged)
+    const unsubPaired = window.lightning.onPhonePaired(receivePaired)
+    const unsubActivity = window.lightning.onPhoneActivity(receiveActivity)
 
     return () => {
       unsubDeviceChanged()

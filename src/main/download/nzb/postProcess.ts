@@ -106,7 +106,7 @@ const UNPACKERS: {
       '-y',
       '-bso0',
       '-bsp1',
-      '-pplexo',
+      '-plightning',
       `-o${into}`,
       archive
     ]
@@ -145,7 +145,7 @@ const articles = (count: number): string =>
  * .par2 files where articles were missing, then unpacks its archives into its folder, and deletes
  * the archives and .par2 files once that worked.
  *
- * It uses the user's own par2 and 7-Zip (or unrar), as installed: Plexo bundles none. Without
+ * It uses the user's own par2 and 7-Zip (or unrar), as installed: Lightning bundles none. Without
  * one, the download still completes, saying which to install; with a password-protected archive,
  * saying so. Damage its .par2 files can't repair throws. Every
  * article is already checked (CRC-32) as it comes, so a download missing none isn't verified
@@ -179,7 +179,7 @@ export async function postProcess(job: {
     if (missing > 0 && !state.repaired && par2Files.length > 0) {
       const par2 = await findTool('par2')
       if (!par2) {
-        state.note = 'Install par2 (par2cmdline) and Plexo repairs downloads like this itself.'
+        state.note = 'Install par2 (par2cmdline) and Lightning repairs downloads like this itself.'
         return
       }
       // A set's index file, or its first volume when that's all there is.
@@ -229,7 +229,7 @@ export async function postProcess(job: {
   }
 }
 
-const STAGING = '.plexo-unpack-'
+const STAGING = '.lightning-unpack-'
 
 /** What isn't a plain file or folder in `dir`, at any depth: a link (or a device, a socket) an
  * archive left there. Null when there is none. */
@@ -270,7 +270,7 @@ async function unpackOne(
     if (path) tools.push({ path, args: (into) => unpacker.args(join(folder, archive), into) })
   }
   if (tools.length === 0) {
-    state.note = 'Install 7-Zip and Plexo unpacks downloads like this itself.'
+    state.note = 'Install 7-Zip and Lightning unpacks downloads like this itself.'
     return null
   }
   let failure = ''
@@ -290,13 +290,13 @@ async function unpackOne(
       break
     }
     if (/password/i.test(output)) {
-      state.note = `${archive} is password-protected, which Plexo can’t unpack yet.`
+      state.note = `${archive} is password-protected, which Lightning can’t unpack yet.`
       return null
     }
     failure = lastLine(output)
   }
   if (failure) {
-    state.note = `Plexo couldn’t unpack ${archive} (${failure}).`
+    state.note = `Lightning couldn’t unpack ${archive} (${failure}).`
     return null
   }
   return into

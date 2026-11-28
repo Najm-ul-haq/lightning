@@ -1,3 +1,4 @@
+import { BRAND } from '@shared/brand'
 import { DEFAULT_DOWNLOAD_SCHEDULE, scheduleTime, validSchedule } from '@shared/downloadSchedule'
 import { ScheduleFields } from './ScheduleFields'
 import { DATA_LIMIT_PERIODS, dataUsageLabel, nextDataReset } from '@shared/dataLimits'
@@ -248,7 +249,7 @@ function GeneralPage({
     const dir = draft.defaultDestinationDir
     if (!dir) return
     let disposed = false
-    void window.plexo
+    void window.lightning
       .freeSpace(dir)
       .then((bytes) => {
         if (!disposed) setMissingPath(bytes === null ? dir : null)
@@ -299,7 +300,7 @@ function GeneralPage({
             variant="secondary"
             size="sm"
             onClick={async () => {
-              const chosen = await window.plexo.chooseDestinationFolder(effectiveDestinationDir)
+              const chosen = await window.lightning.chooseDestinationFolder(effectiveDestinationDir)
               if (chosen) change({ defaultDestinationDir: chosen })
             }}
           >
@@ -442,7 +443,7 @@ function NetworkPage({
     setError(null)
     try {
       if (reset === 'usage') {
-        await window.plexo.resetNetworkUsage(id)
+        await window.lightning.resetNetworkUsage(id)
         onUsageReset()
       } else change({ speedLimit: undefined, dataLimit: undefined })
       setReset(null)
@@ -463,7 +464,7 @@ function NetworkPage({
       <div className="flex flex-col gap-1 pb-3">
         <h3 className="font-sans text-[18px] leading-none font-semibold">{name}</h3>
         <div className="font-mono text-[12px] text-muted-foreground">
-          {formatBytes(used)} used by Plexo {dataUsageLabel(period)}
+          {formatBytes(used)} used by {BRAND.name} {dataUsageLabel(period)}
         </div>
       </div>
 
@@ -600,7 +601,7 @@ function UsenetPage({
     setBusy(true)
     setError(null)
     try {
-      onServerSaved(await window.plexo.saveUsenetBackup(null))
+      onServerSaved(await window.lightning.saveUsenetBackup(null))
       setRemoving(false)
     } catch (cause) {
       setError(describeError(cause))
@@ -897,7 +898,7 @@ function LimitsEditor({
   const [usenetEnabled, setUsenetEnabled] = useState<boolean | undefined>(undefined)
   const shownUsenetEnabled = usenetEnabled ?? usenet?.enabled ?? true
   useEffect(() => {
-    void window.plexo
+    void window.lightning
       .usenetServer()
       .then(setUsenet)
       .catch(() => setUsenet(null))
@@ -929,12 +930,12 @@ function LimitsEditor({
       }
     }
     try {
-      await window.plexo.updateSettings(patch)
+      await window.lightning.updateSettings(patch)
       useAppStore.setState(patch)
       // Last, as switching off stops running NZBs: not done when the rest failed to save.
       if (usenet && usenetEnabled !== undefined && usenetEnabled !== usenet.enabled) {
         // The server as it is, every field kept. No password given: the saved one stays.
-        setUsenet(await window.plexo.saveUsenetServer({ ...usenet, enabled: usenetEnabled }))
+        setUsenet(await window.lightning.saveUsenetServer({ ...usenet, enabled: usenetEnabled }))
       }
       onClose()
     } catch (cause) {
@@ -953,6 +954,24 @@ function LimitsEditor({
   const shown = interfaces.find((iface) => iface.id === page)
   const phoneDevices = usePhoneStore((s) => s.devices)
   const phoneEnabled = usePhoneStore((s) => s.phoneEnabled)
+  const phoneTransportEntries = phoneDevices.flatMap((phone) => {
+    const transports =
+      phone.transports && phone.transports.length > 0
+        ? phone.transports
+        : [
+            {
+              transport: 'cellular' as const,
+              networkId: phone.deviceId,
+              available: phone.connected,
+              verified: phone.verifiedCellular
+            }
+          ]
+    return transports.map((t) => ({
+      id: t.networkId,
+      name: `${phone.name} · ${t.transport === 'wifi' ? 'Phone Wi-Fi' : t.transport === 'ethernet' ? 'Phone Ethernet' : 'Phone Cellular'}`
+    }))
+  })
+  const shownPhoneTransport = phoneTransportEntries.find((entry) => entry.id === page)
 
   const navItem = (
     key: string | null,
@@ -1037,6 +1056,20 @@ function LimitsEditor({
               detail[0] === 'Data limit reached'
             )
           })}
+          {phoneTransportEntries.map((entry) => {
+            const detail = describeLimits(
+              preferences[entry.id],
+              usage[entry.id] ?? 0,
+              formatSpeedLimit
+            )
+            return navItem(
+              entry.id,
+              'var(--color-phone)',
+              entry.name,
+              detail,
+              detail[0] === 'Data limit reached'
+            )
+          })}
         </nav>
         <fieldset disabled={saving} className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-3">
           {page === PHONE_PAGE ? (
@@ -1048,15 +1081,19 @@ function LimitsEditor({
               onEnabledChange={setUsenetEnabled}
               onServerSaved={setUsenet}
             />
-          ) : shown ? (
+          ) : shown || shownPhoneTransport ? (
             <NetworkPage
-              key={shown.id}
-              id={shown.id}
-              name={networkVisual(shown.id, shown.kind, shown.displayName).name}
-              used={usage[shown.id] ?? 0}
+              key={(shown ?? shownPhoneTransport)!.id}
+              id={(shown ?? shownPhoneTransport)!.id}
+              name={
+                shown
+                  ? networkVisual(shown.id, shown.kind, shown.displayName).name
+                  : shownPhoneTransport!.name
+              }
+              used={usage[(shown ?? shownPhoneTransport)!.id] ?? 0}
               onUsageReset={() => setUsageRevision((value) => value + 1)}
-              preference={preferences[shown.id]}
-              change={(patch) => changeNetwork(shown.id, patch)}
+              preference={preferences[(shown ?? shownPhoneTransport)!.id]}
+              change={(patch) => changeNetwork((shown ?? shownPhoneTransport)!.id, patch)}
             />
           ) : (
             <GeneralPage running={running} draft={draft} change={change} />

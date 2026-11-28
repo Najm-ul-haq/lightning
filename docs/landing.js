@@ -2,7 +2,7 @@
 ;(function () {
   'use strict'
   const $ = (id) => document.getElementById(id)
-  const repo = 'https://github.com/anmolkapil/plexo'
+  const repo = ''
   const labels = { mac: 'macOS', win: 'Windows', linux: 'Linux' }
   const sectionIds = ['features', 'downloads', 'faq', 'support']
   const sectionLinks = Array.from(document.querySelectorAll('.nav-section-link'))
@@ -77,8 +77,8 @@
 
   const installGuides = {
     win: {
-      title: 'Installing Plexo on Windows',
-      why: 'Plexo isn’t code-signed yet, so your browser and Windows SmartScreen may warn you before it installs.',
+      title: 'Installing Lightning on Windows',
+      why: 'Lightning isnâ€™t code-signed yet, so your browser and Windows SmartScreen may warn you before it installs.',
       steps: [
         ['If your browser flags the file, choose **Keep**.'],
         ['On **Windows protected your PC**, click **More info**.'],
@@ -87,23 +87,23 @@
       fix: null
     },
     linux: {
-      title: 'Running Plexo on Linux',
-      why: 'Linux doesn’t block unsigned apps, but each package type has its own first step.',
+      title: 'Running Lightning on Linux',
+      why: 'Linux doesnâ€™t block unsigned apps, but each package type has its own first step.',
       steps: [
         [
           '**AppImage:** make it executable, then run it.',
-          'chmod +x plexo-*.AppImage && ./plexo-*.AppImage'
+          'chmod +x lightning-*.AppImage && ./lightning-*.AppImage'
         ],
-        ['**Debian / Ubuntu:** install the .deb with apt.', 'sudo apt install ./plexo_*.deb'],
-        ['**Fedora / RHEL:** install the .rpm with dnf.', 'sudo dnf install ./plexo-*.rpm'],
+        ['**Debian / Ubuntu:** install the .deb with apt.', 'sudo apt install ./lightning_*.deb'],
+        ['**Fedora / RHEL:** install the .rpm with dnf.', 'sudo dnf install ./lightning-*.rpm'],
         [
-          '**Archive (.tar.gz):** extract it and run plexo from the extracted folder — no FUSE needed.',
-          'tar xzf plexo-*.tar.gz'
+          '**Archive (.tar.gz):** extract it and run lightning from the extracted folder â€” no FUSE needed.',
+          'tar xzf lightning-*.tar.gz'
         ],
         ['Using more than one network requires **Linux kernel 5.7 or newer**.']
       ],
       fix: [
-        'AppImage won’t start on Ubuntu 24.04 or newer? Install FUSE first:',
+        'AppImage wonâ€™t start on Ubuntu 24.04 or newer? Install FUSE first:',
         'sudo apt install libfuse2t64'
       ]
     }
@@ -159,7 +159,7 @@
       const url = new URL(value)
       return url.protocol === 'https:' &&
         url.hostname === 'github.com' &&
-        url.pathname.startsWith('/anmolkapil/plexo/releases/')
+        Boolean(repo) && url.pathname.startsWith('/releases/')
         ? url.href
         : null
     } catch {
@@ -208,7 +208,7 @@
       release.tag_name || 'Latest'
     ]
       .filter(Boolean)
-      .join(' · ')
+      .join(' Â· ')
   }
   function copyButton(command) {
     const button = element('button', 'copy-command', 'Copy')
@@ -268,7 +268,7 @@
     icon.append(shield)
     const title = element('span', 'install-help-title')
     title.append(
-      element('strong', '', 'First time opening Plexo?'),
+      element('strong', '', 'First time opening Lightning?'),
       element('small', '', guide.title)
     )
     summary.append(icon, title, element('span', 'install-help-toggle', '+'))
@@ -297,7 +297,7 @@
       panel.append(list, renderInstallGuide(os))
     })
   }
-  placeholderPanels('Finding available builds…')
+  placeholderPanels('Finding available buildsâ€¦')
 
   async function environment() {
     let hint = null
@@ -311,7 +311,7 @@
     } catch {
       // Safari and Firefox do not disclose CPU architecture. Let the visitor choose.
     }
-    return window.PlexoDownloads.detectEnvironment(navigator, hint)
+    return window.LightningDownloads.detectEnvironment(navigator, hint)
   }
 
   function renderGroup(group, env) {
@@ -322,7 +322,7 @@
         element(
           'p',
           'architecture-notice',
-          'We couldn’t identify your processor, so all compatible builds are shown.'
+          'We couldnâ€™t identify your processor, so all compatible builds are shown.'
         )
       )
     }
@@ -341,7 +341,7 @@
       format.append(element('span', '', formatLabel(asset.kind)))
       if (asset.sizeText) format.append(element('small', 'download-size', asset.sizeText))
       const link = assetLink(asset, 'asset-link download-action tile')
-      link.append(element('span', 'download-symbol', '↓'), element('span', '', 'Download'))
+      link.append(element('span', 'download-symbol', 'â†“'), element('span', '', 'Download'))
       row.append(platform, format, file, link)
       list.append(row)
     })
@@ -354,7 +354,7 @@
       ...release,
       assets: (release.assets || []).filter((asset) => safeReleaseURL(asset.browser_download_url))
     }
-    const model = window.PlexoDownloads.build(cleaned, env)
+    const model = window.LightningDownloads.build(cleaned, env)
     const releaseSummary = element('div', 'release-summary')
     releaseSummary.append(
       element(
@@ -411,18 +411,18 @@
       $('primary-title').textContent = 'Download for ' + labels[env.os]
       $('primary-btn').href = '#downloads'
       $('hero-download-info').textContent = env.arch
-        ? 'Your architecture isn’t available in this release. See the available builds below.'
-        : 'Choose your architecture below — your browser can’t identify it.'
+        ? 'Your architecture isnâ€™t available in this release. See the available builds below.'
+        : 'Choose your architecture below â€” your browser canâ€™t identify it.'
       const choices = candidates.filter(
         (asset, index, rows) => rows.findIndex((other) => other.arch === asset.arch) === index
       )
       choices.forEach((asset) => {
         const link = assetLink(asset, '')
-        link.textContent = asset.title + ' ↓'
+        link.textContent = asset.title + ' â†“'
         $('hero-alternates').append(link)
       })
     } else {
-      $('primary-title').textContent = 'Download Plexo'
+      $('primary-title').textContent = 'Download Lightning'
       if (env.os === 'mobile') {
         const suggestedOS = /Android/i.test(navigator.userAgent) ? 'linux' : 'mac'
         const suggestedGroup =
@@ -433,7 +433,7 @@
           suggestedGroup?.rows[0]
         $('hero-download-info').textContent = suggested
           ? heroBuildMeta(suggested, release)
-          : (env.arch ? architectureName(suggestedOS, env.arch) + ' · ' : '') +
+          : (env.arch ? architectureName(suggestedOS, env.arch) + ' Â· ' : '') +
             (release.tag_name || 'Latest')
       } else {
         $('hero-download-info').textContent = 'Available for macOS, Windows & Linux'
@@ -442,11 +442,16 @@
   }
 
   async function loadDownloads() {
+    if (!repo) {
+      $('downloads').hidden = true
+      document.querySelectorAll('a[href="#downloads"]').forEach((el) => { el.hidden = true })
+      return
+    }
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), 9000)
     try {
       const [response, env] = await Promise.all([
-        fetch('https://api.github.com/repos/anmolkapil/plexo/releases?per_page=10', {
+        fetch(repo + '/releases?per_page=10', {
           signal: controller.signal
         }),
         environment()
@@ -458,16 +463,16 @@
         releases.find(
           (release) =>
             !release.draft &&
-            release.assets?.some((asset) => window.PlexoDownloads.describe(asset.name))
+            release.assets?.some((asset) => window.LightningDownloads.describe(asset.name))
         )
       if (!release) throw new Error('No release builds found')
       renderRelease(release, env)
     } catch {
       $('release-meta').textContent =
-        'Couldn’t load the latest builds. You can still download from GitHub.'
+        'Couldnâ€™t load the latest builds. You can still download from GitHub.'
       $('release-meta').classList.add('is-loaded')
       $('hero-download-info').textContent =
-        'macOS, Windows & Linux · Choose your build in All downloads'
+        'macOS, Windows & Linux Â· Choose your build in All downloads'
       placeholderPanels('Choose a build from the release assets.')
     } finally {
       clearTimeout(timeout)
@@ -503,9 +508,9 @@
     if (!guide) return
     lastDownload = { asset, href }
     downloadToast.hidden = true
-    $('install-dialog-title').textContent = 'Thanks for downloading Plexo'
+    $('install-dialog-title').textContent = 'Thanks for downloading Lightning'
     $('install-dialog-subtitle').textContent =
-      'Your download has started. Here’s how to open it on ' + labels[asset.os] + ' the first time.'
+      'Your download has started. Hereâ€™s how to open it on ' + labels[asset.os] + ' the first time.'
     $('download-retry').href = href
     const content = $('install-dialog-content')
     content.replaceChildren(renderInstallGuideBody(asset.os))
@@ -557,7 +562,7 @@
       if (request !== state.request) return
       button.textContent = 'Copy'
       status.classList.remove('sr-only')
-      status.textContent = 'Couldn’t copy. Select the command and copy it manually.'
+      status.textContent = 'Couldnâ€™t copy. Select the command and copy it manually.'
     }
   }
   document.addEventListener('click', (event) => {
@@ -578,7 +583,7 @@
       !link.href.startsWith(repo + '/releases/download/')
     )
       return
-    const asset = window.PlexoDownloads.describe(link.href.split('/').pop())
+    const asset = window.LightningDownloads.describe(link.href.split('/').pop())
     if (!asset) return
     showDownloadHelp(asset, link.href)
   })
@@ -743,12 +748,12 @@
   $('share-button').addEventListener('click', async () => {
     const url =
       location.protocol === 'file:' || ['localhost', '127.0.0.1'].includes(location.hostname)
-        ? 'https://getplexo.app/'
+        ? ''
         : location.origin + location.pathname
     try {
       if (navigator.share)
         await navigator.share({
-          title: 'Plexo',
+          title: 'Lightning',
           text: 'Combine your networks. Download faster.',
           url
         })
@@ -756,7 +761,7 @@
         await navigator.clipboard.writeText(url)
         $('share-status').textContent = 'Link copied. Ready to share.'
         $('share-label').textContent = 'Link copied'
-        window.setTimeout(() => ($('share-label').textContent = 'Share Plexo'), 2400)
+        window.setTimeout(() => ($('share-label').textContent = 'Share Lightning'), 2400)
       }
     } catch (error) {
       if (error.name !== 'AbortError') {

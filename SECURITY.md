@@ -2,38 +2,38 @@
 
 ## Reporting a vulnerability
 
-Please don't open a public issue for a security problem. Report it privately through GitHub instead: open the [Security tab](https://github.com/anmolkapil/plexo/security) and click **Report a vulnerability**. Only the maintainer can see the report.
+Do not publish vulnerability details in a public issue. Use the private security reporting process provided by the source repository host. No separate support address is configured.
 
 A useful report includes:
 
 - what an attacker can do, and what they need first (a crafted link or file, a malicious website, code already running on the computer)
-- the steps or a small test that shows it, and the Plexo version and operating system
+- the steps or a small test that shows it, and the Lightning version and operating system
 - a suggested fix, if you have one
 
 ## What to expect
 
-Plexo is maintained by one person, so these are aims rather than promises:
+These are goals rather than promises:
 
 - a reply within a week
 - an assessment, and a planned fix or an explanation, within a few weeks
-- a new release once it's fixed, which reaches users through automatic updates
+- a release once the fix is ready; automatic update delivery is not configured
 
 The advisory is published once the fix has been released, with credit to you unless you'd rather stay anonymous. Please keep the details private until then.
 
 ## Supported versions
 
-Only the latest release gets security fixes. Plexo updates itself, so most people are already on it.
+Security fixes are made on the current source branch. No in-app update feed is configured; obtain new builds from the distribution channel you use.
 
 ## Scope
 
 In scope:
 
-- the Plexo app for macOS, Windows, and Linux, including its download, torrent, and update code
+- the Lightning app for macOS, Windows, and Linux, including its download, torrent, and update code
 - the browser extension in `extension/`
 - the release workflows and build setup in this repository
 
 Out of scope:
 
-- the getplexo.app landing page, unless the problem affects people downloading Plexo
-- problems in a dependency that Plexo doesn't expose (please report those upstream)
-- a malicious server sending the wrong content for a link you chose to download, unless Plexo makes it worse (for example, by writing outside the folder you picked)
+- the landing page, unless the problem affects people downloading Lightning
+- problems in a dependency that Lightning doesn't expose (please report those upstream)
+- a malicious server sending the wrong content for a link you chose to download, unless Lightning makes it worse (for example, by writing outside the folder you picked)

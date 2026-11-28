@@ -6,6 +6,7 @@ import { normalizeTrackerUrl } from '../../../shared/torrentTrackers'
 import type { TorrentDownloadNetwork, TorrentPeerState } from '../../../shared/types'
 import { connectRoute } from '../../network/deviceBinding'
 import { routesFor, type NetworkRoute } from '../../network/routes'
+import { testKnobs } from '../../testKnobs'
 import {
   recomputeAggregates,
   type Transfer,
@@ -86,6 +87,8 @@ export class TorrentTransfer implements Transfer {
   /** By twin key: when it may be dialled again. */
   private twinRetryAt = new Map<string, number>()
   private isPrivate: boolean | null = null
+  private runningPhoneOnly: boolean | null = null
+  private restarting = false
 
   constructor(
     private readonly runtime: TorrentTransferTarget,
@@ -99,6 +102,30 @@ export class TorrentTransfer implements Transfer {
 
   reconcile(): void {
     const usable = this.usable()
+    const phoneOnly = usable.length > 0 && usable.every((n) => n.kind === 'phone')
+    if (
+      this.client &&
+      this.runningPhoneOnly !== null &&
+      usable.length > 0 &&
+      phoneOnly !== this.runningPhoneOnly &&
+      !this.restarting
+    ) {
+      this.restarting = true
+      const restart = async (): Promise<void> => {
+        try {
+          this.closeClient?.()
+          await this.ended
+          this.reset()
+          if (!this.runtime.stop.signal.aborted) {
+            this.reconcile()
+          }
+        } finally {
+          this.restarting = false
+        }
+      }
+      void restart()
+      return
+    }
     if (!this.ended) this.ended = this.run()
     if (this.client) this.client.maxConns = PEERS_PER_NETWORK * usable.length
     // A network switched off, or gone, takes its peers with it.
@@ -169,15 +196,58 @@ export class TorrentTransfer implements Transfer {
    * Settles once the client is destroyed and its files closed. */
   private async run(): Promise<void> {
     const stop = this.runtime.stop.signal
+    let cleanupPhoneProxy: (() => void) | null = null
     try {
       this.nameClient ??= await loadClientNamer()
       this.isPrivate ??= await isTorrentPrivate(this.torrentFile)
       this.store ??= await storeNamed(basename(this.destination), this.paths, (path) =>
         this.runtime.file.written.add(path)
       )
+
+      const usable = this.usable()
+      const phoneOnly = usable.length > 0 && usable.every((n) => n.kind === 'phone')
+      this.runningPhoneOnly = phoneOnly
+
+      let trackerOpt: object | undefined
+      let dhtOpt: boolean | { bootstrap?: string[]; socket?: unknown } | undefined
+
+      if (phoneOnly && this.host.phoneTunnelBridge) {
+        const phoneId = usable[0].id
+        const proxy = await this.host.phoneTunnelBridge.createTorrentNetworkProxy(phoneId)
+        cleanupPhoneProxy = proxy.cleanup
+        trackerOpt = { wrtc: false, proxyOpts: proxy.trackerProxyOpts }
+
+        if (testKnobs.torrentDht) {
+          let bootstrap: string[] | undefined = testKnobs.torrentDhtBootstrap
+          if (!bootstrap || bootstrap.length === 0) {
+            const defaultHosts = [
+              ['router.bittorrent.com', 6881],
+              ['dht.transmissionbt.com', 6881],
+              ['router.utorrent.com', 6881]
+            ] as const
+            const resolved = await Promise.all(
+              defaultHosts.map(async ([h, p]) => {
+                try {
+                  const ip = await this.host.phoneTunnelBridge!.lookupDns(phoneId, h)
+                  return `${ip}:${p}`
+                } catch {
+                  return null
+                }
+              })
+            )
+            bootstrap = resolved.filter((x): x is string => x !== null)
+          }
+          dhtOpt = { socket: proxy.dhtSocket, bootstrap }
+        } else {
+          dhtOpt = false
+        }
+      }
+
       const client = await createClient({
         connect: (options) => this.connect(options),
-        maxConns: PEERS_PER_NETWORK * Math.max(1, this.usable().length)
+        maxConns: PEERS_PER_NETWORK * Math.max(1, usable.length),
+        ...(trackerOpt ? { tracker: trackerOpt } : {}),
+        ...(dhtOpt !== undefined ? { dht: dhtOpt } : {})
       })
       await new Promise<void>((resolve) => {
         let closing = false
@@ -204,6 +274,8 @@ export class TorrentTransfer implements Transfer {
     } catch (error) {
       this.host.failDownload(message(error))
     } finally {
+      cleanupPhoneProxy?.()
+      this.runningPhoneOnly = null
       for (const peer of this.peers.values()) this.removePeer(peer)
       this.peers.clear()
       this.torrent = null
@@ -311,21 +383,28 @@ export class TorrentTransfer implements Transfer {
     // A twin goes over the network its key names, or nowhere.
     const twinOn = key ? twinNetwork(key) : null
     if (twinOn) return this.connectTwin(address, port, key!, twinOn)
-    // A peer named by hostname (a magnet's x.pe can be) has no family: no network takes it.
+    // A peer named by hostname (a magnet's x.pe can be) has no family: no local OS route takes it,
+    // though a phone tunnel can resolve it via cellular DNS.
     const family = isIP(address) as 0 | 4 | 6
     const peersOn = (id: string): number =>
       (this.dialling.get(id) ?? 0) +
       [...this.peers.values()].filter((peer) => peer.state.interfaceId === id).length
     const routes = new Map<string, NetworkRoute>()
+    const phoneIds = new Set<string>()
     for (const network of this.usable()) {
+      // An unreachable network gets one dial at a time, to find out when it's back.
+      if (network.status === 'unreachable' && peersOn(network.id) > 0) continue
+      if (network.kind === 'phone') {
+        if (this.host.phoneTunnelBridge) phoneIds.add(network.id)
+        continue
+      }
       const iface = this.host.networks.find(network.id)
       const route = family ? iface && routesFor(iface, [{ address, family }])[0] : undefined
       if (!route) continue
-      // An unreachable network gets one dial at a time, to find out when it's back.
-      if (network.status === 'unreachable' && peersOn(network.id) > 0) continue
       routes.set(network.id, route)
     }
-    const networkId = pickNetwork([...routes.keys()].map((id) => ({ id, peers: peersOn(id) })))
+    const candidateIds = [...routes.keys(), ...phoneIds]
+    const networkId = pickNetwork(candidateIds.map((id) => ({ id, peers: peersOn(id) })))
     if (!networkId) {
       const socket = new Socket()
       process.nextTick(() => socket.destroy(new Error('No network in use can reach this peer')))
@@ -334,6 +413,9 @@ export class TorrentTransfer implements Transfer {
 
     this.chosen.set(addressOf(address, port), networkId)
     this.dialledOut.add(addressOf(address, port))
+    if (phoneIds.has(networkId)) {
+      return this.dialPhone(networkId, address, port)
+    }
     return this.dial(routes.get(networkId)!, port, networkId)
   }
 
@@ -341,6 +423,10 @@ export class TorrentTransfer implements Transfer {
   private connectTwin(address: string, port: number, key: string, networkId: string): Socket {
     const family = isIP(address) as 0 | 4 | 6
     const network = this.usable().find((entry) => entry.id === networkId)
+    if (network?.kind === 'phone' && network.status === 'on' && this.host.phoneTunnelBridge) {
+      this.chosen.set(key, networkId)
+      return this.dialPhone(networkId, address, port)
+    }
     const iface = network && this.host.networks.find(network.id)
     const route = family && iface ? routesFor(iface, [{ address, family }])[0] : undefined
     if (!route || network?.status !== 'on') {
@@ -416,6 +502,23 @@ export class TorrentTransfer implements Transfer {
     return socket
   }
 
+  /** Opens a cellular-tunneled socket to a peer over the paired phone. */
+  private dialPhone(networkId: string, host: string, port: number): Socket {
+    this.dialling.set(networkId, (this.dialling.get(networkId) ?? 0) + 1)
+    this.reachOf(networkId).dials += 1
+    const socket = this.host.phoneTunnelBridge!.openTcpSocket(networkId, host, port) as unknown as Socket
+    let settled = false
+    const settle = (): void => {
+      if (settled) return
+      settled = true
+      this.dialling.set(networkId, (this.dialling.get(networkId) ?? 1) - 1)
+    }
+    socket.once('connect', settle)
+    socket.once('close', settle)
+    this.limit(socket, networkId)
+    return socket
+  }
+
   /** Puts what a peer sends through the speed and data limits (see Limits). push() is where
    * the socket's bytes come in, whoever is reading them: a 'data' listener here would set it
    * flowing before webtorrent is ready to read. */
@@ -462,6 +565,7 @@ export class TorrentTransfer implements Transfer {
     reach.dials = 0
     reach.answeredAt = Date.now()
     if (network.status === 'unreachable') network.status = 'on'
+    if (network.kind === 'phone') network.phoneState = 'routed'
 
     const peerState: TorrentPeerState = {
       id: this.nextPeerId++,

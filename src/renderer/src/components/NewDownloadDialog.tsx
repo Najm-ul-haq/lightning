@@ -1,4 +1,5 @@
-import type { ProbeResult, UsenetServer } from '@shared/types'
+import { BRAND } from '@shared/brand'
+import type { NetworkInterfaceInfo, ProbeResult, UsenetServer } from '@shared/types'
 import { cn } from 'cn'
 import {
   AlertTriangle,
@@ -33,7 +34,6 @@ import { TorrentFileList } from './TorrentFiles'
 import { UsenetServerDialog } from './UsenetServerDialog'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip'
 import { NetworkEditPopover } from './NetworkEditPopover'
-import { Switch } from './ui/switch'
 import { usePhoneStore } from '../store/usePhoneStore'
 
 type ProbeState =
@@ -69,7 +69,7 @@ function NetworkListNotice({
   return (
     <span className="flex flex-wrap items-center gap-2 text-[12.5px] leading-snug text-[var(--text-secondary)]">
       {status === 'error'
-        ? `Plexo couldn’t list this computer’s networks.${detail ? ` ${detail}` : ''}`
+        ? `${BRAND.name} couldn’t list this computer’s networks.${detail ? ` ${detail}` : ''}`
         : 'No networks connected. Join a Wi-Fi network, plug in Ethernet, or connect your phone using USB tethering.'}
       <Button type="button" variant="secondary" size="xs" onClick={onScan}>
         Scan again
@@ -151,7 +151,10 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
   // The news server, for an NZB: undefined until it has been asked for, null when there's none.
   const [server, setServer] = useState<UsenetServer | null | undefined>(undefined)
   const [serverOpen, setServerOpen] = useState(false)
-  const [usePhone, setUsePhone] = useState(false)
+  const [networkMode, setNetworkMode] = useState<'auto' | 'manual'>(() =>
+    Object.values(useAppStore.getState().networkPreferences).some((p) => p.off) ? 'manual' : 'auto'
+  )
+  const [deselectedPhoneIds, setDeselectedPhoneIds] = useState<string[]>([])
   const phoneDevices = usePhoneStore((s) => s.devices)
   const phoneEnabled = usePhoneStore((s) => s.phoneEnabled)
   const freeSpace = useFreeSpace(destinationDir)
@@ -160,14 +163,14 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
   // managers have long assumed. Anything else on the clipboard is left alone.
   useEffect(() => {
     if (useAppStore.getState().draftUrl) return
-    void window.plexo
+    void window.lightning
       .readClipboardText()
       .then((text) => {
         const link = acceptedLink(text)
         const { draftUrl, startedUrl } = useAppStore.getState()
         if (link && link !== startedUrl && !draftUrl) setUrl(link)
       })
-      .catch(() => {})
+      .catch(() => { })
   }, [setUrl])
 
   useEffect(() => {
@@ -196,7 +199,7 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
     // answer is no longer wanted then.
     let stale = false
     setProbe({ status: 'probing' })
-    const stopListening = window.plexo.onMagnetCheckStatus((status) => {
+    const stopListening = window.lightning.onMagnetCheckStatus((status) => {
       if (stale || status.link !== trimmed) return
       setProbe((now) =>
         now.status === 'probing' ? { status: 'probing', noPeersYet: status.noPeersYet } : now
@@ -204,7 +207,7 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
     })
     const timer = setTimeout(async () => {
       try {
-        const result = await window.plexo.probeUrl(trimmed)
+        const result = await window.lightning.probeUrl(trimmed)
         if (stale) return
         setProbe({ status: 'ready', result })
       } catch (error) {
@@ -228,7 +231,7 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
   const wantsServer = nzb !== null && server === undefined
   useEffect(() => {
     if (!wantsServer) return
-    void window.plexo
+    void window.lightning
       .usenetServer()
       .then(setServer)
       .catch(() => setServer(null))
@@ -249,33 +252,6 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
   const multiChunkAllowed = ready !== null && ready.supportsRanges && ready.totalBytes !== null
   const isSingleStreamOnly = ready !== null && !multiChunkAllowed
 
-  const phoneIneligibleReason = !multiChunkAllowed
-    ? 'Server does not support HTTP Range requests'
-    : phoneDevices.length === 0
-      ? 'No phone paired (pair in Settings)'
-      : !phoneEnabled
-        ? 'Phone network disabled in Settings'
-        : (() => {
-            const device = phoneDevices[0]
-            const limit = networkPreferences[device.deviceId]?.dataLimit
-            const used = usage[device.deviceId] ?? 0
-            if (limit !== undefined && used >= limit) {
-              return 'Data cap reached'
-            }
-            if (!device.connected) {
-              return 'Phone offline'
-            }
-            if (!device.verifiedCellular) {
-              return device.verificationReason || 'Cellular not verified'
-            }
-            return null
-          })()
-
-  const eligiblePhone =
-    !phoneIneligibleReason && phoneEnabled
-      ? phoneDevices.find((d) => d.connected && d.verifiedCellular)
-      : undefined
-
   const detectedIds = interfaces.map((iface) => iface.id)
   // A network that has used up its data limit can't carry anything, so it can't be picked.
   const isReached = (id: string): boolean => {
@@ -283,24 +259,86 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
     return dataLimit !== undefined && (usage[id] ?? 0) >= dataLimit
   }
   const availableIds = detectedIds.filter((id) => !isReached(id))
-  const pickedIds = availableIds.filter((id) => !deselectedInterfaceIds.includes(id))
-  // The last pick may be all used up. Then nothing is picked, rather than what was left out: a
-  // network left out is often left out on purpose (a phone's metered data), so it's chosen here
-  // by hand, never stood in for the one that ran out.
+
+  // Flatten all paired phones into independent transport entries (Cellular, Phone Wi-Fi, Phone Ethernet)
+  const phoneTransportEntries = phoneDevices.flatMap((device) => {
+    const list =
+      device.transports && device.transports.length > 0
+        ? device.transports
+        : [
+            {
+              transport: 'cellular' as const,
+              networkId: device.deviceId,
+              available: device.connected,
+              verified: device.verifiedCellular,
+              reason: device.verificationReason,
+              publicIp: device.cellularIp,
+              sameWan: false
+            }
+          ]
+    return list.map((t) => {
+      const transportLabel =
+        t.transport === 'wifi'
+          ? 'Phone Wi-Fi'
+          : t.transport === 'ethernet'
+            ? 'Phone Ethernet'
+            : 'Phone Cellular'
+      const reached = isReached(t.networkId)
+      let ineligibleReason: string | null = null
+      if (nzb) ineligibleReason = 'Not available for Usenet'
+      else if (ready !== null && !torrent && !multiChunkAllowed)
+        ineligibleReason = 'Server does not support HTTP Range requests'
+      else if (!phoneEnabled) ineligibleReason = 'Phone network disabled in Settings'
+      else if (!device.connected) ineligibleReason = 'Phone disconnected'
+      else if (t.sameWan) ineligibleReason = 'Same WAN as PC Wi-Fi — rejected'
+      else if (!t.available) ineligibleReason = t.reason || `${transportLabel} unavailable`
+      else if (!t.verified) ineligibleReason = t.reason || `${transportLabel} unverified`
+      else if (reached) ineligibleReason = 'Data cap reached'
+
+      return {
+        device,
+        transport: t,
+        networkId: t.networkId,
+        label: phoneDevices.length > 1 ? `${device.name} · ${transportLabel}` : transportLabel,
+        transportLabel,
+        reached,
+        eligible: ineligibleReason === null,
+        ineligibleReason
+      }
+    })
+  })
+
+  const eligiblePhoneIds = phoneTransportEntries.filter((e) => e.eligible).map((e) => e.networkId)
+  const sameWanPhoneEntries = phoneTransportEntries.filter(
+    (e) => e.device.connected && e.transport.sameWan
+  )
+
+  const pickedIds =
+    networkMode === 'auto'
+      ? availableIds
+      : availableIds.filter((id) => !deselectedInterfaceIds.includes(id))
   const selectedInterfaceIds = isSingleStreamOnly ? pickedIds.slice(0, 1) : pickedIds
+
+  const selectedPhoneNetworkIds =
+    isSingleStreamOnly
+      ? []
+      : networkMode === 'auto'
+        ? eligiblePhoneIds
+        : eligiblePhoneIds.filter((id) => !deselectedPhoneIds.includes(id))
+
   // The networks of the last pick that have used up their data, to say why nothing is picked.
   const usedUpPick =
     pickedIds.length === 0 && availableIds.length > 0
       ? interfaces.filter(
-          (iface) => isReached(iface.id) && !deselectedInterfaceIds.includes(iface.id)
-        )
+        (iface) => isReached(iface.id) && !deselectedInterfaceIds.includes(iface.id)
+      )
       : []
 
   const canStart =
     probe.status === 'ready' &&
     (!torrent || chosenFiles.length > 0) &&
     (!nzb || !!server) &&
-    selectedInterfaceIds.length > 0 &&
+    (selectedInterfaceIds.length > 0 || selectedPhoneNetworkIds.length > 0) &&
     Boolean(destinationDir) &&
     !hasInsufficientSpace &&
     !starting
@@ -315,21 +353,31 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
           : 'Download'
 
   // Two networks on one subnet: the OS sends both down one route, so there's nothing to combine.
-  let subnetConflict: { subnet: string; names: string[] } | null = null
+  let subnetConflict: { subnet: string; names: string[]; preferred?: string } | null = null
   if (selectedInterfaceIds.length > 1) {
-    const subnets = new Map<string, string[]>()
+    const subnets = new Map<string, NetworkInterfaceInfo[]>()
     for (const id of selectedInterfaceIds) {
       const iface = interfaces.find((i) => i.id === id)
       const subnet = iface?.addresses.find((address) => address.family === 4)?.subnet
       if (subnet && iface) {
-        const names = subnets.get(subnet) ?? []
-        names.push(networkVisual(iface.id, iface.kind, iface.displayName).name)
-        subnets.set(subnet, names)
+        const entries = subnets.get(subnet) ?? []
+        entries.push(iface)
+        subnets.set(subnet, entries)
       }
     }
-    for (const [subnet, names] of subnets.entries()) {
-      if (names.length > 1) {
-        subnetConflict = { subnet, names }
+    for (const [subnet, entries] of subnets.entries()) {
+      if (entries.length > 1) {
+        const names = entries.map(
+          (iface) => networkVisual(iface.id, iface.kind, iface.displayName).name
+        )
+        const withMetric = entries
+          .filter((iface) => iface.diagnostics?.metric !== undefined)
+          .sort((a, b) => a.diagnostics!.metric! - b.diagnostics!.metric!)
+        const preferred =
+          withMetric.length > 0
+            ? `${networkVisual(withMetric[0].id, withMetric[0].kind, withMetric[0].displayName).name} (metric ${withMetric[0].diagnostics!.metric})`
+            : undefined
+        subnetConflict = { subnet, names, preferred }
         break
       }
     }
@@ -337,6 +385,7 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
 
   const handleToggleInterface = (id: string): void => {
     if (isReached(id)) return
+    setNetworkMode('manual')
     if (isSingleStreamOnly) {
       // Single-stream mode can only download through 1 interface at a time
       setDeselectedInterfaceIds(detectedIds.filter((otherId) => otherId !== id))
@@ -344,14 +393,29 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
     }
     setDeselectedInterfaceIds((prev) => {
       if (prev.includes(id)) return prev.filter((entry) => entry !== id)
-      // Keep at least 1 interface selected
-      const remaining = availableIds.filter((other) => !prev.includes(other) && other !== id)
-      return remaining.length === 0 ? prev : [...prev, id]
+      // Keep at least 1 network selected (PC or phone)
+      const remainingPc = availableIds.filter((other) => !prev.includes(other) && other !== id)
+      return remainingPc.length === 0 && selectedPhoneNetworkIds.length === 0 ? prev : [...prev, id]
+    })
+  }
+
+  const handleTogglePhoneTransport = (networkId: string): void => {
+    const entry = phoneTransportEntries.find((e) => e.networkId === networkId)
+    if (!entry || !entry.eligible) return
+    setNetworkMode('manual')
+    setDeselectedPhoneIds((prev) => {
+      if (prev.includes(networkId)) return prev.filter((id) => id !== networkId)
+      const remainingPhone = eligiblePhoneIds.filter(
+        (id) => !prev.includes(id) && id !== networkId
+      )
+      return remainingPhone.length === 0 && selectedInterfaceIds.length === 0
+        ? prev
+        : [...prev, networkId]
     })
   }
 
   const handleBrowse = async (): Promise<void> => {
-    const chosen = await window.plexo.chooseDestinationFolder(destinationDir)
+    const chosen = await window.lightning.chooseDestinationFolder(destinationDir)
     if (chosen) {
       if (defaultDestinationDir) {
         setOneOffDestinationDir(chosen)
@@ -363,7 +427,7 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
 
   // A .torrent or .nzb file goes in the link field as its path; the probe reads it from there.
   const handleOpenFile = async (): Promise<void> => {
-    const path = await window.plexo.chooseDownloadFile()
+    const path = await window.lightning.chooseDownloadFile()
     if (path) setUrl(path)
   }
 
@@ -374,7 +438,7 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
     setStarting(true)
     setStartError(null)
     try {
-      await window.plexo.resumeFromLink(link.id, resumes.id)
+      await window.lightning.resumeFromLink(link.id, resumes.id)
       useAppStore.setState({ view: { name: 'download', id: resumes.id } })
       finishLink(link.id, true)
     } catch (error) {
@@ -401,23 +465,26 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
         etag: probe.result.etag,
         lastModified: probe.result.lastModified
       }
-      const id = await window.plexo.startDownload(
+      const id = await window.lightning.startDownload(
         probe.result.kind === 'torrent'
           ? {
-              ...common,
-              kind: 'torrent',
-              infoHash: probe.result.torrent.infoHash,
-              selectedFiles: skippedFiles.length > 0 ? chosenFiles : undefined
-            }
+            ...common,
+            kind: 'torrent',
+            infoHash: probe.result.torrent.infoHash,
+            selectedFiles: skippedFiles.length > 0 ? chosenFiles : undefined,
+            usePhone: selectedPhoneNetworkIds.length > 0,
+            selectedPhoneNetworkIds
+          }
           : probe.result.kind === 'nzb'
             ? { ...common, kind: 'nzb', nzbHash: probe.result.nzb.hash }
             : {
-                ...common,
-                kind: 'http',
-                requestedUrl: probe.result.requestedUrl,
-                streamsPerNetwork: streamsChoice === 'auto' ? undefined : streamsChoice,
-                usePhone: Boolean(usePhone && eligiblePhone)
-              },
+              ...common,
+              kind: 'http',
+              requestedUrl: probe.result.requestedUrl,
+              streamsPerNetwork: streamsChoice === 'auto' ? undefined : streamsChoice,
+              usePhone: selectedPhoneNetworkIds.length > 0,
+              selectedPhoneNetworkIds
+            },
         linkId
       )
       // Remembered for the next download, like the folder. Not a single-stream pick: that's one
@@ -614,12 +681,12 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
                   sizeToFetch !== null ? formatBytes(sizeToFetch) : 'size unknown',
                   nzb && 'from Usenet',
                   !torrent &&
-                    !nzb &&
-                    (isSingleStreamOnly
-                      ? ready.supportsRanges
-                        ? 'Uses one connection. The file size is unknown.'
-                        : 'Uses one connection. This server doesn’t support parallel downloads.'
-                      : 'resumable')
+                  !nzb &&
+                  (isSingleStreamOnly
+                    ? ready.supportsRanges
+                      ? 'Uses one connection. The file size is unknown.'
+                      : 'Uses one connection. This server doesn’t support parallel downloads.'
+                    : 'resumable')
                 ]
                   .filter(Boolean)
                   .join(' · ')}
@@ -685,120 +752,183 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
           <div className={cn(labelClass, 'pt-1.5')} id="new-download-networks">
             Networks
           </div>
-          <div
-            role="group"
-            aria-labelledby="new-download-networks"
-            className="flex min-w-0 flex-1 flex-wrap gap-1.5"
-          >
-            {interfaces.length === 0 && (
-              <NetworkListNotice
-                status={interfacesStatus}
-                error={interfacesError}
-                onScan={() => void loadInterfaces()}
-              />
-            )}
-            {interfaces.map((iface) => {
-              const visual = networkVisual(iface.id, iface.kind, iface.displayName)
-              const selected = selectedInterfaceIds.includes(iface.id)
-              const reached = isReached(iface.id)
-              const preference = networkPreferences[iface.id]
-              const speedLimit = preference?.speedLimit
-              const proxy = preference?.proxy
-              const isProxyActive = Boolean(proxy?.enabled && proxy.host)
-              // What's worth knowing before it's picked: it can't be, or it's capped.
-              const note = reached
-                ? 'Data limit reached'
-                : speedLimit !== undefined
-                  ? `Limited to ${formatSpeedLimit(speedLimit)}`
-                  : null
+          <div className="flex min-w-0 flex-1 flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <ToggleGroup
+                value={[networkMode]}
+                onValueChange={(values) => {
+                  if (values.length === 0) return
+                  const next = values[0] === 'manual' ? 'manual' : 'auto'
+                  setNetworkMode(next)
+                }}
+                aria-label="Network selection mode"
+                variant="pill"
+                size="xs"
+                spacing={1}
+              >
+                <ToggleGroupItem value="auto" className="h-6 px-2.5">
+                  Auto
+                </ToggleGroupItem>
+                <ToggleGroupItem value="manual" className="h-6 px-2.5">
+                  Manual
+                </ToggleGroupItem>
+              </ToggleGroup>
+              <span className="font-mono text-[11px] text-muted-foreground">
+                {networkMode === 'auto'
+                  ? `Auto (${selectedInterfaceIds.length + selectedPhoneNetworkIds.length} active)`
+                  : `${selectedInterfaceIds.length + selectedPhoneNetworkIds.length} selected`}
+              </span>
+            </div>
+            <div
+              role="group"
+              aria-labelledby="new-download-networks"
+              className="flex min-w-0 flex-wrap gap-1.5"
+            >
+              {interfaces.length === 0 && phoneTransportEntries.length === 0 && (
+                <NetworkListNotice
+                  status={interfacesStatus}
+                  error={interfacesError}
+                  onScan={() => void loadInterfaces()}
+                />
+              )}
+              {interfaces.map((iface) => {
+                const visual = networkVisual(iface.id, iface.kind, iface.displayName)
+                const selected = selectedInterfaceIds.includes(iface.id)
+                const reached = isReached(iface.id)
+                const preference = networkPreferences[iface.id]
+                const speedLimit = preference?.speedLimit
+                const proxy = preference?.proxy
+                const isProxyActive = Boolean(proxy?.enabled && proxy.host)
+                const note = reached
+                  ? 'Data limit reached'
+                  : speedLimit !== undefined
+                    ? `Limited to ${formatSpeedLimit(speedLimit)}`
+                    : null
 
-              const toggleButton = (
-                <button
-                  type="button"
-                  aria-pressed={selected}
-                  // Not `disabled`: a disabled button never gets the hover that says why.
-                  aria-disabled={reached || undefined}
-                  onClick={() => handleToggleInterface(iface.id)}
-                  className={cn(
-                    'flex items-center gap-1.5 focus-visible:outline-none cursor-pointer select-none py-1',
-                    reached && 'cursor-not-allowed line-through'
-                  )}
-                >
-                  <span
-                    className="size-2 rounded-full shrink-0"
-                    style={{ background: visual.solid }}
-                  />
-                  <span className="truncate">{visual.name}</span>
-                </button>
-              )
+                const toggleButton = (
+                  <button
+                    type="button"
+                    aria-pressed={selected}
+                    aria-disabled={reached || undefined}
+                    onClick={() => handleToggleInterface(iface.id)}
+                    className={cn(
+                      'flex items-center gap-1.5 focus-visible:outline-none cursor-pointer select-none py-1',
+                      reached && 'cursor-not-allowed line-through'
+                    )}
+                  >
+                    <span
+                      className="size-2 rounded-full shrink-0"
+                      style={{ background: visual.solid }}
+                    />
+                    <span className="truncate">{visual.name}</span>
+                  </button>
+                )
 
-              return (
-                <div
-                  key={iface.id}
-                  className={cn(
-                    'group/chip inline-flex h-7 items-center rounded-full border text-[12.5px] transition-colors pl-2.5 pr-1 gap-1',
-                    selected
-                      ? 'border-transparent'
-                      : 'border-border text-[var(--text-secondary)] opacity-70',
-                    reached && 'opacity-50'
-                  )}
-                  style={
-                    selected ? { background: visual.bg, borderColor: visual.border } : undefined
-                  }
-                >
-                  {note === null ? (
-                    toggleButton
-                  ) : (
-                    <Tooltip>
-                      <TooltipTrigger render={toggleButton} />
-                      <TooltipContent>{note}</TooltipContent>
-                    </Tooltip>
-                  )}
-
-                  <NetworkEditPopover
-                    interfaceId={iface.id}
-                    interfaceKind={iface.kind}
-                    osName={iface.displayName}
-                    defaultFocusProxy={true}
-                    trigger={
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="xs"
-                        aria-label={
-                          isProxyActive
-                            ? `Configure proxy (${proxy!.type.toUpperCase()}) or edit ${visual.name}`
-                            : `Configure proxy or edit ${visual.name}`
-                        }
-                        className={cn(
-                          'h-5 px-1.5 rounded-full text-muted-foreground hover:text-foreground shrink-0 gap-1 flex items-center font-mono text-[9px] uppercase tracking-[0.04em]',
-                          isProxyActive
-                            ? 'font-semibold text-foreground bg-foreground/10 hover:bg-foreground/15'
-                            : 'hover:bg-foreground/10'
-                        )}
-                      >
-                        {isProxyActive ? (
-                          <>
-                            <span>PROXY · {proxy!.type}</span>
-                            <Pencil className="size-2.5 opacity-70" />
-                          </>
-                        ) : (
-                          <>
-                            <Pencil className="size-2.5 opacity-70" />
-                            <span className="capitalize font-sans text-[10.5px]">Proxy</span>
-                          </>
-                        )}
-                      </Button>
+                return (
+                  <div
+                    key={iface.id}
+                    className={cn(
+                      'group/chip inline-flex h-7 items-center rounded-full border text-[12.5px] transition-colors pl-2.5 pr-1 gap-1',
+                      selected
+                        ? 'border-transparent'
+                        : 'border-border text-[var(--text-secondary)] opacity-70',
+                      reached && 'opacity-50'
+                    )}
+                    style={
+                      selected ? { background: visual.bg, borderColor: visual.border } : undefined
                     }
-                    tooltip={
-                      isProxyActive
-                        ? `Proxy active (${proxy!.type.toUpperCase()} · ${proxy!.host}:${proxy!.port}) — click to configure`
-                        : `Configure proxy or edit ${visual.name}`
-                    }
-                  />
-                </div>
-              )
-            })}
+                  >
+                    {note === null ? (
+                      toggleButton
+                    ) : (
+                      <Tooltip>
+                        <TooltipTrigger render={toggleButton} />
+                        <TooltipContent>{note}</TooltipContent>
+                      </Tooltip>
+                    )}
+
+                    <NetworkEditPopover
+                      interfaceId={iface.id}
+                      interfaceKind={iface.kind}
+                      osName={iface.displayName}
+                      defaultFocusProxy={true}
+                      trigger={
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          aria-label={
+                            isProxyActive
+                              ? `Configure proxy (${proxy!.type.toUpperCase()}) or edit ${visual.name}`
+                              : `Configure proxy or edit ${visual.name}`
+                          }
+                          className={cn(
+                            'h-5 px-1.5 rounded-full text-muted-foreground hover:text-foreground shrink-0 gap-1 flex items-center font-mono text-[9px] uppercase tracking-[0.04em]',
+                            isProxyActive
+                              ? 'font-semibold text-foreground bg-foreground/10 hover:bg-foreground/15'
+                              : 'hover:bg-foreground/10'
+                          )}
+                        >
+                          {isProxyActive ? (
+                            <>
+                              <span>PROXY · {proxy!.type}</span>
+                              <Pencil className="size-2.5 opacity-70" />
+                            </>
+                          ) : (
+                            <>
+                              <Pencil className="size-2.5 opacity-70" />
+                              <span className="capitalize font-sans text-[10.5px]">Proxy</span>
+                            </>
+                          )}
+                        </Button>
+                      }
+                      tooltip={
+                        isProxyActive
+                          ? `Proxy active (${proxy!.type.toUpperCase()} · ${proxy!.host}:${proxy!.port}) — click to configure`
+                          : `Configure proxy or edit ${visual.name}`
+                      }
+                    />
+                  </div>
+                )
+              })}
+
+              {phoneTransportEntries.map((entry) => {
+                const selected = selectedPhoneNetworkIds.includes(entry.networkId)
+                const disabled = !entry.eligible
+                const chipButton = (
+                  <button
+                    key={entry.networkId}
+                    type="button"
+                    aria-pressed={selected}
+                    aria-disabled={disabled || undefined}
+                    onClick={() => handleTogglePhoneTransport(entry.networkId)}
+                    className={cn(
+                      'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[12.5px] transition-colors select-none',
+                      selected
+                        ? 'border-[var(--color-phone-border)] bg-[var(--color-phone-bg)] text-foreground'
+                        : 'border-border text-[var(--text-secondary)] opacity-70',
+                      disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'
+                    )}
+                  >
+                    <Smartphone className="size-3 shrink-0" />
+                    <span className="truncate">{entry.label}</span>
+                    {entry.transport.sameWan && entry.device.connected && (
+                      <span className="rounded bg-amber-500/15 px-1 font-mono text-[9.5px] text-amber-600 dark:text-amber-400">
+                        Same WAN
+                      </span>
+                    )}
+                  </button>
+                )
+                return entry.ineligibleReason ? (
+                  <Tooltip key={entry.networkId}>
+                    <TooltipTrigger render={chipButton} />
+                    <TooltipContent>{entry.ineligibleReason}</TooltipContent>
+                  </Tooltip>
+                ) : (
+                  chipButton
+                )
+              })}
+            </div>
           </div>
         </div>
 
@@ -831,45 +961,28 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
           </div>
         )}
 
-        {ready && !torrent && !nzb && (
-          <div className="flex flex-col gap-1.5 rounded-lg border border-border bg-muted/20 px-3 py-2">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <div className="flex size-7 items-center justify-center rounded-md bg-[var(--color-phone-bg)] text-[var(--color-phone-text)]">
-                  <Smartphone className="size-4" />
-                </div>
-                <div className="flex flex-col">
-                  <span className="text-[12.5px] font-medium text-foreground">
-                    Use phone mobile data
-                  </span>
-                  <span className="text-[11px] text-muted-foreground">
-                    {!phoneIneligibleReason && eligiblePhone
-                      ? `Combine with ${eligiblePhone.name} over Wi-Fi`
-                      : phoneIneligibleReason}
-                  </span>
-                </div>
-              </div>
-              <Switch
-                checked={usePhone && !phoneIneligibleReason && Boolean(eligiblePhone)}
-                disabled={Boolean(phoneIneligibleReason)}
-                onCheckedChange={setUsePhone}
-                aria-label="Use phone mobile data"
-              />
-            </div>
-            <div className="flex flex-col gap-0.5 border-t border-border/40 pt-1.5 text-[11px] text-muted-foreground/80">
-              <span>This link will be sent to your phone.</span>
-              <span className="text-[10.5px] opacity-75">
-                Phone offloading increases speed only when your home broadband is the bottleneck.
-              </span>
-            </div>
+        {sameWanPhoneEntries.length > 0 && (
+          <div
+            role="status"
+            className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[12px] leading-snug text-amber-700 dark:text-amber-300"
+          >
+            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+            <span>
+              Phone Wi-Fi shares the same WAN as your PC Wi-Fi, so it is excluded to avoid
+              duplicate routing over one internet connection.
+            </span>
           </div>
         )}
 
         {subnetConflict && (
           <div className="flex items-start gap-2 text-[12px] leading-snug text-[var(--color-usb-text)]">
             <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-            {subnetConflict.names.join(' and ')} share a subnet ({subnetConflict.subnet}), so the
-            computer sends both down one route and they can’t be combined.
+            <span>
+              {subnetConflict.names.join(' and ')} share a subnet ({subnetConflict.subnet}), so the
+              computer sends both down one route
+              {subnetConflict.preferred ? ` (${subnetConflict.preferred})` : ''} and they can’t be
+              combined.
+            </span>
           </div>
         )}
         {hasInsufficientSpace && (

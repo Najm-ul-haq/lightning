@@ -1,5 +1,5 @@
 /*
- * What Plexo's download page and its GitHub Release notes say about each file we ship, and which
+ * What Lightning's download page and its GitHub Release notes say about each file we ship, and which
  * one to put in front of a visitor. Plain ES5 so the page can load it as-is; the release-notes
  * script and the tests load it with require().
  *
@@ -33,12 +33,12 @@
     ],
     win: ['One installer covers both regular (x64) and ARM PCs.'],
     linux: [
-      'AppImage: `chmod +x plexo-*.AppImage`, then run it. Recent Ubuntu needs FUSE 2 first: `sudo apt install libfuse2t64` (older releases call it `libfuse2`) — or use the .deb, which needs nothing extra.',
-      '.deb: `sudo apt install ./plexo_*.deb`.',
-      '.rpm (Fedora / RHEL): `sudo dnf install ./plexo-*.rpm`.',
-      '.tar.gz (Arch, or anywhere without FUSE): `tar xzf plexo-*.tar.gz`, then run `./plexo` inside the extracted folder.',
+      'AppImage: `chmod +x lightning-*.AppImage`, then run it. Recent Ubuntu needs FUSE 2 first: `sudo apt install libfuse2t64` (older releases call it `libfuse2`) — or use the .deb, which needs nothing extra.',
+      '.deb: `sudo apt install ./lightning_*.deb`.',
+      '.rpm (Fedora / RHEL): `sudo dnf install ./lightning-*.rpm`.',
+      '.tar.gz (Arch, or anywhere without FUSE): `tar xzf lightning-*.tar.gz`, then run `./lightning` inside the extracted folder.',
       'Don’t open the AppImage with Disks (it isn’t a disk image — an “image is smaller than the target device” message means it was opened there). Make it executable and run it as above.',
-      'Using more than one network needs Linux kernel 5.7 or newer (any current distro); on older kernels Plexo can only use the default network.'
+      'Using more than one network needs Linux kernel 5.7 or newer (any current distro); on older kernels Lightning can only use the default network.'
     ]
   }
 
@@ -306,15 +306,12 @@
       })
       out.push('')
     })
-    out.push(
-      '**Windows protected your PC?** Click More info, then Run anyway.',
-      '',
-      'Step by step, and what Linux needs: ' + siteUrl + '#downloads'
-    )
+    out.push('**Windows protected your PC?** Click More info, then Run anyway.')
+    if (siteUrl) out.push('', 'Step by step, and what Linux needs: ' + siteUrl + '#downloads')
     return out.join('\n')
   }
 
-  root.PlexoDownloads = {
+  root.LightningDownloads = {
     describe: describe,
     detectEnvironment: detectEnvironment,
     build: build,

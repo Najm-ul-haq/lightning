@@ -32,7 +32,7 @@ const VALID_PROXY_TYPES: readonly ProxyType[] = ['http', 'https', 'socks4', 'soc
 type SavedProxy = ProxyConfig & { sealedPassword?: string }
 
 /** Proxy passwords by network id, when this computer has no keychain to seal them with: kept
- * until Plexo quits rather than written in the clear. */
+ * until Lightning quits rather than written in the clear. */
 const inMemory = new Map<string, string>()
 
 /** As for the news server's password: never written in the clear, and on Linux without a

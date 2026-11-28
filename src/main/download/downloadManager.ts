@@ -104,7 +104,7 @@ import {
   targetHost,
   StreamConnection
 } from '../network/routes'
-import { PhoneBridge } from './phone/phoneBridge'
+import { PhoneBridge, phoneTransportNetworkId } from './phone/phoneBridge'
 
 interface RuntimeFields {
   publicationPath?: string
@@ -383,8 +383,8 @@ function isCurrentManifest(value: unknown, id: string): value is PersistedDownlo
 
 /**
  * Where a saved download that can't be restored kept its partial data beside its destination:
- * only what is unmistakably Plexo's, so that a damaged manifest can never point it at a real file.
- * - A `<name>.plexo` staging file, or a torrent's `<name>.plexo/` staging folder.
+ * only what is unmistakably Lightning's, so that a damaged manifest can never point it at a real file.
+ * - A `<name>.lightning` staging file, or a torrent's `<name>.lightning/` staging folder.
  * - rc.1–rc.9 (manifest version 2) claimed the final name itself as an empty file, until the
  *   download's parts were joined into it: taken while it is still empty and the download
  *   unfinished, never once it holds anything.
@@ -398,8 +398,8 @@ async function partialLeftovers(persisted: unknown): Promise<string[]> {
   const leftovers: string[] = []
   const partial = manifest?.partialPath
   if (typeof partial === 'string' && isAbsolute(partial)) {
-    if (partial.endsWith('.plexo')) leftovers.push(partial)
-    else if (dirname(partial).endsWith('.plexo')) leftovers.push(dirname(partial))
+    if (partial.endsWith('.lightning')) leftovers.push(partial)
+    else if (dirname(partial).endsWith('.lightning')) leftovers.push(dirname(partial))
   }
   const placeholder = manifest?.state?.destinationPath
   if (
@@ -469,7 +469,7 @@ export class DownloadManager {
   }
 
   private onPhoneStateChanged(): void {
-    for (const runtime of this.downloads.values()) {
+    for (const runtime of this.runtimes.values()) {
       const { status } = runtime.state
       if (status !== 'downloading' && status !== 'paused' && status !== 'queued') continue
       this.reconcile(runtime)
@@ -497,6 +497,12 @@ export class DownloadManager {
   async applySettings(settings: AppSettings): Promise<void> {
     await this.initialization
     await this.configureSettings(settings)
+  }
+
+  /** Returns IDs of all currently available network interfaces. */
+  async getAvailableInterfaceIds(): Promise<string[]> {
+    const list = await this.networks.refresh()
+    return list.map((i) => i.id)
   }
 
   /** How many downloads are currently downloading or queued. */
@@ -586,7 +592,7 @@ export class DownloadManager {
     this.scheduleTimer = setTimeout(
       () => {
         void this.refreshSchedule()
-          .catch((error) => console.error('[plexo] schedule', error))
+          .catch((error) => console.error('[lightning] schedule', error))
           .finally(() => this.armScheduleTimer())
       },
       boundary ? Math.max(1, Math.min(1000, boundary - now)) : 1000
@@ -767,7 +773,8 @@ export class DownloadManager {
       reconcile: () => this.reconcile(runtime),
       failDownload: (message, discard) => this.failDownload(runtime, message, discard),
       failNetwork: (network, message) => this.failNetwork(runtime, network, message),
-      scheduleUpdate: () => this.scheduleUpdate(runtime)
+      scheduleUpdate: () => this.scheduleUpdate(runtime),
+      phoneTunnelBridge: this.phoneBridge?.tunnel
     }
     const runtime: TorrentDownloadRuntime = Object.assign(target, this.runtimeFields(), {
       kind: 'torrent' as const,
@@ -853,7 +860,7 @@ export class DownloadManager {
     const restored: DownloadRuntime[] = []
     await Promise.all(
       entries.map(async (id) => {
-        await rm(`${this.manifestPath(id)}.tmp`, { force: true }).catch(() => {})
+        await rm(`${this.manifestPath(id)}.tmp`, { force: true }).catch(() => { })
         let persisted: unknown
         try {
           persisted = JSON.parse(await readFile(this.manifestPath(id), 'utf-8'))
@@ -901,7 +908,7 @@ export class DownloadManager {
             published?.dev === runtime.publicationIdentity.dev &&
             published.ino === runtime.publicationIdentity.ino
           ) {
-            await runtime.file.discardLeftover().catch(() => {})
+            await runtime.file.discardLeftover().catch(() => { })
           }
         }
         this.runtimes.set(runtime.state.id, runtime)
@@ -1046,7 +1053,13 @@ export class DownloadManager {
       const old = persisted.state
       const blocks = restoreSegments(planSegments(nzb), old, saved, persisted.missing)
       if (!blocks) return null
-      state = { ...old, streams: [], blocks, totalBlocks: blocks.length }
+      state = {
+        ...old,
+        networks: old.networks.filter((n) => n.kind !== 'phone'),
+        streams: [],
+        blocks,
+        totalBlocks: blocks.length
+      }
       countMissing(state, segmentArticles(nzb))
       runtime = this.newNzbRuntime(
         state,
@@ -1109,10 +1122,10 @@ export class DownloadManager {
         !!published &&
         (size >= 0
           ? await stat(file.path)
-              .then((partial) => partial.dev === published.dev && partial.ino === published.ino)
-              .catch(() => false)
+            .then((partial) => partial.dev === published.dev && partial.ino === published.ino)
+            .catch(() => false)
           : persisted.publicationIdentity?.dev === published.dev &&
-            persisted.publicationIdentity?.ino === published.ino)
+          persisted.publicationIdentity?.ino === published.ino)
       // Unless it was still repairing or unpacking: that runs again on Resume.
       const postProcessing = state.kind === 'nzb' && state.postProcess?.stage !== undefined
       if (units.every(isDone) && publishedSize === expected && sameFile && !postProcessing) {
@@ -1159,13 +1172,13 @@ export class DownloadManager {
   /**
    * Clears a saved download that can't be restored, rather than keep it forever: its folder here
    * (manifest, a saved .torrent, an old version's parts/ folder), and its partial data beside the
-   * destination when that is unmistakably Plexo's (see partialLeftovers).
+   * destination when that is unmistakably Lightning's (see partialLeftovers).
    */
   private async discardUnrestorable(id: string, persisted: unknown): Promise<void> {
     for (const path of await partialLeftovers(persisted)) {
-      await rm(path, { recursive: true, force: true }).catch(() => {})
+      await rm(path, { recursive: true, force: true }).catch(() => { })
     }
-    await rm(this.downloadDir(id), { recursive: true, force: true }).catch(() => {})
+    await rm(this.downloadDir(id), { recursive: true, force: true }).catch(() => { })
   }
 
   /** A snapshot of every download: updates with every work unit in them, oldest first. */
@@ -1204,7 +1217,11 @@ export class DownloadManager {
 
     const available = await this.networks.refresh()
     const selected = available.filter((iface) => requestPayload.interfaceIds.includes(iface.id))
-    if (selected.length === 0) {
+    const hasPhonePick =
+      requestPayload.kind !== 'telegram' &&
+      requestPayload.kind !== 'nzb' &&
+      (Boolean(requestPayload.usePhone) || Boolean(requestPayload.selectedPhoneNetworkIds?.length))
+    if (selected.length === 0 && !hasPhonePick) {
       throw new Error('Select at least one network')
     }
     await ensureDirectory(requestPayload.destinationDir)
@@ -1234,6 +1251,44 @@ export class DownloadManager {
       const destinationPath = file.path
       await ensureDirectory(this.downloadDir(id))
       await writeFile(this.torrentFilePath(id), torrentFile)
+      const torrentPhoneNetworks: TorrentDownloadNetwork[] = []
+      if (this.phoneBridge) {
+        for (const phone of this.phoneBridge.listPhones()) {
+          const transports = [
+            'cellular' as const,
+            ...this.phoneBridge.getVerifiedExtraTransports(phone.deviceId)
+          ]
+          for (const transport of transports) {
+            const netId = phoneTransportNetworkId(phone.deviceId, transport)
+            const tState = this.phoneBridge.getTransportState(netId)
+            const capReached = this.limits.limitReached(netId)
+            const isEligible = phone.connected && tState.verified && !capReached
+            const phoneAllowed = requestPayload.selectedPhoneNetworkIds
+              ? requestPayload.selectedPhoneNetworkIds.includes(netId)
+              : Boolean(requestPayload.usePhone)
+            const enabled = Boolean(phoneAllowed && isEligible)
+            const net = this.phoneBridge.createPhoneTorrentNetworkForTransport(
+              phone,
+              transport,
+              enabled
+            )
+            if (!enabled) {
+              net.status = 'off'
+              net.error = undefined
+            } else if (!phone.connected) {
+              net.status = 'offline'
+              net.error = 'Phone offline'
+            } else if (!tState.verified) {
+              net.status = 'failed'
+              net.error = tState.reason ?? 'Transport unverified'
+            } else if (capReached) {
+              net.status = 'limit'
+              net.error = 'Data cap reached'
+            }
+            torrentPhoneNetworks.push(net)
+          }
+        }
+      }
       const state: TorrentDownloadState = {
         id,
         kind: 'torrent',
@@ -1249,12 +1304,16 @@ export class DownloadManager {
         bytesUploaded: 0,
         uploadSpeedBytesPerSec: 0,
         status: 'downloading',
-        networks: available.map((iface) => newTorrentNetwork(iface, selected.includes(iface))),
+        networks: [
+          ...available.map((iface) => newTorrentNetwork(iface, selected.includes(iface))),
+          ...torrentPhoneNetworks
+        ],
         peers: [],
         peakPeers: 0,
         pieces,
         totalPieces: pieces.length,
         pieceLength: torrent.pieceLength,
+        usePhone: Boolean(requestPayload.usePhone),
         startedAt: Date.now()
       }
       runtime = this.newTorrentRuntime(
@@ -1299,7 +1358,7 @@ export class DownloadManager {
       runtime = this.newTelegramRuntime(
         state,
         requestPayload,
-        new DownloadFile(`${destinationPath}.plexo`),
+        new DownloadFile(`${destinationPath}.lightning`),
         blocks
       )
     } else if (requestPayload.kind === 'nzb') {
@@ -1325,34 +1384,54 @@ export class DownloadManager {
       )
       let phoneEligibility: PhoneEligibility | undefined
       const phoneNetworks: PhoneDownloadNetwork[] = []
-      if (requestPayload.usePhone && this.phoneBridge) {
+      if (this.phoneBridge) {
         phoneEligibility = this.phoneBridge.checkDownloadEligibility({
           supportsRanges: requestPayload.supportsRanges,
           totalBytes: requestPayload.totalBytes
         })
         const allPhones = this.phoneBridge.listPhones()
         for (const phone of allPhones) {
-          const capReached = this.limits.limitReached(phone.deviceId)
-          const net = this.phoneBridge.createPhoneNetwork(phone, true)
-          if (!phone.connected) {
-            net.status = 'offline'
-            net.error = 'Phone offline'
-          } else if (!phone.verifiedCellular) {
-            net.status = 'failed'
-            net.error = phone.verificationReason ?? 'Cellular unverified'
-          } else if (capReached) {
-            net.status = 'limit'
-            net.error = 'Data cap reached'
-          } else if (!phoneEligibility.eligible) {
-            net.status = 'failed'
-            net.error = phoneEligibility.reason ?? 'No Range support'
-          } else {
-            net.status = 'on'
-            net.error = undefined
+          const transports = [
+            'cellular' as const,
+            ...this.phoneBridge.getVerifiedExtraTransports(phone.deviceId)
+          ]
+          for (const transport of transports) {
+            const netId = phoneTransportNetworkId(phone.deviceId, transport)
+            const tState = this.phoneBridge.getTransportState(netId)
+            const capReached = this.limits.limitReached(netId)
+            const isEligible =
+              phone.connected &&
+              tState.verified &&
+              !capReached &&
+              Boolean(phoneEligibility?.eligible)
+            const phoneAllowed = requestPayload.selectedPhoneNetworkIds
+              ? requestPayload.selectedPhoneNetworkIds.includes(netId)
+              : Boolean(requestPayload.usePhone)
+            const enabled = Boolean(phoneAllowed && isEligible)
+            const net = this.phoneBridge.createPhoneNetworkForTransport(phone, transport, enabled)
+            if (!enabled) {
+              net.status = 'off'
+              net.error = undefined
+            } else if (!phone.connected) {
+              net.status = 'offline'
+              net.error = 'Phone offline'
+            } else if (!tState.verified) {
+              net.status = 'failed'
+              net.error = tState.reason ?? 'Transport unverified'
+            } else if (capReached) {
+              net.status = 'limit'
+              net.error = 'Data cap reached'
+            } else if (!phoneEligibility?.eligible) {
+              net.status = 'failed'
+              net.error = phoneEligibility?.reason ?? 'No Range support'
+            } else {
+              net.status = 'on'
+              net.error = undefined
+            }
+            phoneNetworks.push(net)
           }
-          phoneNetworks.push(net)
         }
-        if (!phoneEligibility.eligible) {
+        if (requestPayload.usePhone && phoneEligibility && !phoneEligibility.eligible) {
           this.phoneBridge.logger.log('ineligible', {
             deviceId: 'all',
             reason: phoneEligibility.reason ?? 'Download ineligible for phone'
@@ -1394,7 +1473,7 @@ export class DownloadManager {
       runtime = this.newHttpRuntime(
         state,
         requestPayload,
-        new DownloadFile(`${destinationPath}.plexo`),
+        new DownloadFile(`${destinationPath}.lightning`),
         blocks
       )
     }
@@ -1444,6 +1523,25 @@ export class DownloadManager {
     )
     await ensureDirectory(this.downloadDir(id))
     await writeFile(this.nzbFilePath(id), nzbFile)
+    const phoneNetworks: HttpDownloadNetwork[] = []
+    if (this.phoneBridge) {
+      for (const phone of this.phoneBridge.listPhones()) {
+        phoneNetworks.push({
+          id: phone.deviceId,
+          label: phone.name,
+          kind: 'phone',
+          enabled: false,
+          status: 'off',
+          error: 'Not available for Usenet downloads',
+          bytesDownloaded: 0,
+          speedBytesPerSec: 0,
+          retries: 0,
+          transfer: 'http',
+          deviceId: phone.deviceId,
+          verifiedCellular: phone.verifiedCellular
+        })
+      }
+    }
     const state: NzbDownloadState = {
       id,
       kind: 'nzb',
@@ -1454,7 +1552,10 @@ export class DownloadManager {
       bytesDownloaded: 0,
       speedBytesPerSec: 0,
       status: 'downloading',
-      networks: available.map((iface) => newHttpNetwork(iface, usable.includes(iface))),
+      networks: [
+        ...available.map((iface) => newHttpNetwork(iface, usable.includes(iface))),
+        ...phoneNetworks
+      ],
       streams: [],
       peakStreams: 0,
       blocks,
@@ -1604,7 +1705,7 @@ export class DownloadManager {
         },
         (error: unknown) => {
           // The link turned away stays, and fails the download as it would have.
-          console.warn('[plexo] link refresh', error)
+          console.warn('[lightning] link refresh', error)
           return false
         }
       )
@@ -1643,7 +1744,7 @@ export class DownloadManager {
       throw new Error('That link is to a different file: its bytes don’t match what’s downloaded.')
     }
     if (verdict === 'unknown') {
-      throw new Error('Plexo couldn’t check that link against what’s downloaded. Try again.')
+      throw new Error('Lightning couldn’t check that link against what’s downloaded. Try again.')
     }
     if (!current()) throw new Error('The download changed while its new link was checked.')
     // The link given is the one asked for a fresh link next time.
@@ -1854,6 +1955,9 @@ export class DownloadManager {
       for (const other of networks) other.enabled = false
     }
     network.enabled = enabled
+    if (enabled && network.kind === 'phone' && runtime.kind === 'http') {
+      runtime.state.usePhone = true
+    }
     if (!enabled) runtime.lastSwitchedOff = network.id
     if (wasLast && status === 'downloading') {
       runtime.pausedForNoNetwork = true
@@ -1915,7 +2019,7 @@ export class DownloadManager {
     for (const runtime of this.runtimes.values()) {
       if (runtime.kind !== 'nzb') continue
       void this.pause(runtime.state.id, true).catch((error) =>
-        console.error('[plexo] Usenet switched off', error)
+        console.error('[lightning] Usenet switched off', error)
       )
     }
   }
@@ -1925,7 +2029,7 @@ export class DownloadManager {
    * crawling connection) spans the sleep. All of it starts over. */
   systemResumed(): void {
     void this.refreshSchedule().catch((error) =>
-      console.error('[plexo] schedule after wake', error)
+      console.error('[lightning] schedule after wake', error)
     )
     const now = Date.now()
     for (const runtime of this.runtimes.values()) {
@@ -2116,7 +2220,7 @@ export class DownloadManager {
       clearSpeeds(runtime.state)
       this.stopRun(runtime)
       this.pushUpdate(runtime, false)
-      await runtime.runPromise?.catch(() => {})
+      await runtime.runPromise?.catch(() => { })
       // An unpack a crash cut short left its staging folders and what it had moved: they go too.
       if (runtime.kind === 'nzb' && runtime.state.postProcess?.stage) {
         const { destinationPath, postProcess: done, nzbFiles } = runtime.state
@@ -2124,7 +2228,7 @@ export class DownloadManager {
           destinationPath,
           done.unpackedNames ?? [],
           nzbFiles.map((file) => file.name)
-        ).catch(() => {})
+        ).catch(() => { })
       }
       await runtime.file.discard()
       await this.removePersistedDownload(runtime, false)
@@ -2160,7 +2264,7 @@ export class DownloadManager {
     if (runtime?.state.status === 'completed') {
       // Completion is shown before history is saved. Let that move finish before choosing
       // whether to remove a live runtime or a history entry, including for torrent file removal.
-      await runtime.runPromise?.catch(() => {})
+      await runtime.runPromise?.catch(() => { })
       runtime = this.runtimes.get(id)
     }
     if (
@@ -2177,8 +2281,8 @@ export class DownloadManager {
         const owned =
           runtime.kind === 'torrent'
             ? (await this.torrentFiles(id))
-                .filter((file) => file.chosen)
-                .map((file) => file.path.split(/[\\/]/).slice(1).join(sep))
+              .filter((file) => file.chosen)
+              .map((file) => file.path.split(/[\\/]/).slice(1).join(sep))
             : runtime.kind === 'nzb'
               ? nzbOwnedFiles(runtime.state)
               : undefined
@@ -2201,7 +2305,7 @@ export class DownloadManager {
     this.historyChanged()
   }
 
-  /** Shows a download's file in its folder (while it's downloading, its `.plexo` staging file):
+  /** Shows a download's file in its folder (while it's downloading, its `.lightning` staging file):
    * by the download's own path, never one the window
    * names, and only once it's checked to be there — the window's view of that can be old (the
    * file moved or deleted since). When it isn't, the window is told to look again, and the
@@ -2210,7 +2314,7 @@ export class DownloadManager {
     const runtime = this.runtimes.get(id)
     const download = runtime?.state ?? (await findInHistory(id))
     // Until it's published, what's on disk is its staging file (an HTTP download's
-    // `<name>.plexo`), not the path it will end up at.
+    // `<name>.lightning`), not the path it will end up at.
     const unfinished = runtime && runtime.state.status !== 'completed'
     for (const path of [unfinished ? runtime.file.path : undefined, download?.destinationPath]) {
       if (path && (await pathExists(path).catch(() => false))) {
@@ -2241,7 +2345,7 @@ export class DownloadManager {
     await Promise.all(
       [...this.runtimes.values()].map(async (runtime) => {
         if (runtime.kind === 'nzb' && runtime.postProcessing) {
-          // The tool goes with Plexo; what it was doing runs again on Resume (see restore).
+          // The tool goes with Lightning; what it was doing runs again on Resume (see restore).
           runtime.postProcessing.abort()
           await runtime.runPromise
           await this.persistNow(runtime)
@@ -2371,7 +2475,7 @@ export class DownloadManager {
       runtime.state.bytesDownloaded =
         runtime.state.totalBytes - unwantedBytes(runtime.state) || runtime.state.bytesDownloaded
       await this.persistNow(runtime)
-      await runtime.file.discardLeftover().catch(() => {})
+      await runtime.file.discardLeftover().catch(() => { })
       this.notify(
         'Download complete',
         `${runtime.state.fileName} has finished downloading. Click to show in folder.`,
@@ -2493,6 +2597,7 @@ export class DownloadManager {
       } else {
         state.networks = state.networks.filter(
           (network) =>
+            network.kind === 'phone' ||
             network.enabled ||
             network.bytesDownloaded > 0 ||
             network.bytesUploaded > 0 ||
@@ -2511,27 +2616,56 @@ export class DownloadManager {
       }
     }
 
-    if (state.usePhone && this.phoneBridge && (state.kind === 'http' || state.kind === 'nzb')) {
+    if (state.kind === 'nzb') {
+      state.networks = state.networks.filter((network) => network.kind !== 'phone')
+    } else if (this.phoneBridge && (state.kind === 'http' || state.kind === 'torrent')) {
       const phones = this.phoneBridge.listPhones()
       for (const phone of phones) {
-        if (!state.networks.some((network) => network.id === phone.deviceId)) {
-          state.networks.push(this.phoneBridge.createPhoneNetwork(phone, true))
+        const transports = [
+          'cellular' as const,
+          ...this.phoneBridge.getVerifiedExtraTransports(phone.deviceId)
+        ]
+        for (const transport of transports) {
+          const netId = phoneTransportNetworkId(phone.deviceId, transport)
+          if (!state.networks.some((network) => network.id === netId)) {
+            if (state.kind === 'http') {
+              state.networks.push(
+                this.phoneBridge.createPhoneNetworkForTransport(
+                  phone,
+                  transport,
+                  Boolean(state.usePhone)
+                )
+              )
+            } else {
+              state.networks.push(
+                this.phoneBridge.createPhoneTorrentNetworkForTransport(
+                  phone,
+                  transport,
+                  Boolean(state.usePhone)
+                )
+              )
+            }
+          }
         }
       }
     }
 
     for (const network of state.networks) {
       if (network.kind === 'phone') {
-        const phone = this.phoneBridge?.getPhone(network.id)
-        if (phone) {
-          network.label = phone.name
+        const tState = this.phoneBridge?.getTransportState(network.id)
+        const phone = tState?.phone
+        if (phone && tState) {
+          network.label =
+            tState.transport === 'cellular'
+              ? phone.name
+              : `${phone.name} (${tState.transport === 'wifi' ? 'Wi-Fi' : 'Ethernet'})`
         }
         const isConnected = phone?.connected ?? false
-        const isEligible = phone?.verifiedCellular ?? false
+        const isEligible = tState?.verified ?? false
         const capReached = this.limits.limitReached(network.id)
         const supportsRanges =
-          runtime.requestPayload.supportsRanges &&
-          (runtime.requestPayload.totalBytes ?? 0) > 0
+          state.kind !== 'http' ||
+          (runtime.requestPayload.supportsRanges && (runtime.requestPayload.totalBytes ?? 0) > 0)
 
         let status: NetworkStatus
         let error: string | undefined
@@ -2544,7 +2678,7 @@ export class DownloadManager {
           error = 'Phone offline'
         } else if (!isEligible) {
           status = 'failed'
-          error = phone?.verificationReason ?? 'Cellular unverified'
+          error = tState?.reason ?? 'Transport unverified'
         } else if (capReached) {
           status = 'limit'
           error = 'Data cap reached'
@@ -2554,6 +2688,19 @@ export class DownloadManager {
         } else {
           status = 'on'
           error = undefined
+        }
+
+        if (state.kind === 'torrent' && network.transfer === 'torrent') {
+          if (!isConnected) {
+            network.phoneState = network.enabled ? 'reconnecting' : 'disconnected'
+          } else if (!isEligible) {
+            network.phoneState = 'error'
+          } else if (status === 'on') {
+            const hasPeers = state.peers.some((p) => p.interfaceId === network.id)
+            network.phoneState = hasPeers ? 'routed' : 'connected'
+          } else {
+            network.phoneState = 'disconnected'
+          }
         }
 
         if (status !== network.status || error !== network.error) {
@@ -2584,7 +2731,7 @@ export class DownloadManager {
     if (state.status !== 'downloading' || runtime.stop.signal.aborted) return
     if (!this.scheduleAllowsDownloads()) {
       void this.pause(state.id, true).catch((error) =>
-        console.error('[plexo] schedule cutoff', error)
+        console.error('[lightning] schedule cutoff', error)
       )
       return
     }
@@ -2747,7 +2894,7 @@ export class DownloadManager {
     }
 
     const operation = runtime.persistenceChain
-      .catch(() => {})
+      .catch(() => { })
       .then(async () => {
         // An explicit save can run ahead of a queued routine checkpoint. Only that
         // checkpoint owns the flag; other saves must leave its place reserved.
@@ -2791,8 +2938,13 @@ export class DownloadManager {
           ...savedRequest(runtime),
           customTrackers: runtime.kind === 'torrent' ? runtime.customTrackers : undefined
         }
-        if (['downloading', 'paused', 'queued'].includes(runtime.state.status)) {
-          await runtime.file.sync()
+        if (
+          !routineCheckpoint &&
+          ['downloading', 'paused', 'queued'].includes(runtime.state.status)
+        ) {
+          await runtime.file.sync().catch((err) => {
+            console.warn('Failed to sync download file:', err)
+          })
         }
         await ensureDirectory(dir)
         await writeFile(temporaryPath, JSON.stringify(persisted), 'utf-8')
@@ -2810,12 +2962,12 @@ export class DownloadManager {
   ): Promise<void> {
     runtime.removed = true
     if (runtime.persistenceTimer) clearTimeout(runtime.persistenceTimer)
-    await runtime.persistenceChain.catch(() => {})
+    await runtime.persistenceChain.catch(() => { })
     // A finished download is the user's now: only what's left of it goes.
     if (discardPartial) {
       const file = runtime.file
       await (runtime.state.status === 'completed' ? file.discardLeftover() : file.discard()).catch(
-        () => {}
+        () => { }
       )
     }
     await rm(this.downloadDir(runtime.state.id), { recursive: true, force: true })

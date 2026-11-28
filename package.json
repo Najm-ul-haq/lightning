@@ -1,11 +1,10 @@
 {
-  "name": "plexo",
+  "name": "lightning",
   "version": "1.0.0-rc.15",
   "description": "Speed up downloads by combining multiple network connections in parallel",
   "main": "./out/main/index.js",
-  "author": "Anmol Kapil",
-  "homepage": "https://github.com/anmolkapil/plexo",
   "scripts": {
+    "brand:assets": "node scripts/generate-brand-assets.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "eslint --cache .",
@@ -74,6 +73,7 @@
     "prettier": "^3.7.4",
     "react": "^19.2.1",
     "react-dom": "^19.2.1",
+    "sharp": "^0.35.5",
     "tailwindcss": "^4.3.3",
     "typescript": "^5.9.3",
     "vite": "^7.2.6"

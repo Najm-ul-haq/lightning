@@ -106,7 +106,7 @@ export interface Requester {
 /** Returns true if the requester or network represents a remote phone connection. */
 export function isPhoneRequester(who: { networkId?: string; interfaceId?: string; isPhone?: boolean }): boolean {
   const id = who.networkId ?? who.interfaceId
-  return Boolean(who.isPhone) || Boolean(id && id.startsWith('phone:'))
+  return Boolean(who.isPhone) || Boolean(id && (id.startsWith('phone:') || id.startsWith('phone-')))
 }
 
 export interface Work {

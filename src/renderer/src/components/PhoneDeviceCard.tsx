@@ -1,10 +1,11 @@
-import type { PhoneDeviceInfo } from '@shared/types'
+import type { NetworkPreferences, PhoneDeviceInfo, PhoneTransportStatusInfo } from '@shared/types'
 import {
   AlertTriangle,
   CheckCircle2,
   RotateCcw,
   Smartphone,
-  Trash2
+  Trash2,
+  Wifi
 } from 'lucide-react'
 import { useState } from 'react'
 import { useAppStore } from '../store/useAppStore'
@@ -26,50 +27,87 @@ import {
 
 const GB = 1024 ** 3
 
+function transportTitle(transport: PhoneTransportStatusInfo['transport']): string {
+  switch (transport) {
+    case 'wifi':
+      return 'Phone Wi-Fi'
+    case 'ethernet':
+      return 'Phone Ethernet'
+    default:
+      return 'Phone Cellular'
+  }
+}
+
 export function PhoneDeviceCard({
   device,
-  usedBytes,
-  dataLimitBytes,
+  usageByNetwork,
+  preferences,
   onRevoke,
   onResetUsage,
   onSetLimit
 }: {
   device: PhoneDeviceInfo
-  usedBytes: number
-  dataLimitBytes?: number
+  usageByNetwork: Record<string, number>
+  preferences: NetworkPreferences
   onRevoke: () => void
-  onResetUsage: () => void
-  onSetLimit: (limitBytes?: number) => void
+  onResetUsage: (networkId: string) => void
+  onSetLimit: (networkId: string, limitBytes?: number) => void
 }): React.JSX.Element {
   const speedUnit = useAppStore((s) => s.speedUnit)
+  const downloads = useAppStore((s) => s.downloads)
   const [showRevokeConfirm, setShowRevokeConfirm] = useState(false)
-  const [showLimitInput, setShowLimitInput] = useState(dataLimitBytes !== undefined)
+  const cellularLimit = preferences[device.deviceId]?.dataLimit
+  const [showLimitInput, setShowLimitInput] = useState(cellularLimit !== undefined)
   const [limitText, setLimitText] = useState(() =>
-    dataLimitBytes !== undefined ? String(Number((dataLimitBytes / GB).toFixed(1))) : '5'
+    cellularLimit !== undefined ? String(Number((cellularLimit / GB).toFixed(1))) : '5'
   )
 
-  const isLimitReached = dataLimitBytes !== undefined && usedBytes >= dataLimitBytes
+  const usedBytes = usageByNetwork[device.deviceId] ?? 0
+  const isLimitReached = cellularLimit !== undefined && usedBytes >= cellularLimit
   const usagePercent =
-    dataLimitBytes !== undefined && dataLimitBytes > 0
-      ? Math.min(100, (usedBytes / dataLimitBytes) * 100)
+    cellularLimit !== undefined && cellularLimit > 0
+      ? Math.min(100, (usedBytes / cellularLimit) * 100)
       : 0
+
+  const transports: PhoneTransportStatusInfo[] =
+    device.transports && device.transports.length > 0
+      ? device.transports
+      : [
+          {
+            transport: 'cellular',
+            networkId: device.deviceId,
+            available: device.connected,
+            verified: device.verifiedCellular,
+            reason: device.verificationReason,
+            publicIp: device.cellularIp
+          }
+        ]
+
+  // Live speed per phone transport networkId from active downloads
+  const liveSpeeds = new Map<string, number>()
+  for (const dl of Object.values(downloads)) {
+    if (dl.status !== 'downloading') continue
+    for (const net of dl.networks) {
+      liveSpeeds.set(net.id, (liveSpeeds.get(net.id) ?? 0) + net.speedBytesPerSec)
+    }
+  }
 
   const handleLimitChange = (valStr: string): void => {
     setLimitText(valStr)
     const num = Number(valStr)
     if (!isNaN(num) && num > 0) {
-      onSetLimit(Math.round(num * GB))
+      onSetLimit(device.deviceId, Math.round(num * GB))
     }
   }
 
   const handleToggleLimit = (): void => {
     if (showLimitInput) {
       setShowLimitInput(false)
-      onSetLimit(undefined)
+      onSetLimit(device.deviceId, undefined)
     } else {
       setShowLimitInput(true)
       const num = Number(limitText)
-      onSetLimit(isNaN(num) || num <= 0 ? 5 * GB : Math.round(num * GB))
+      onSetLimit(device.deviceId, isNaN(num) || num <= 0 ? 5 * GB : Math.round(num * GB))
     }
   }
 
@@ -158,44 +196,101 @@ export function PhoneDeviceCard({
         </Tooltip>
       </div>
 
-      {/* Metrics Row: Speed, Usage */}
-      <div className="grid grid-cols-2 gap-2 rounded-lg bg-muted/40 p-2.5 font-mono text-[12px]">
-        <div>
-          <span className="text-[11px] text-muted-foreground">Speed</span>
-          <div className="font-semibold text-foreground">
-            {device.connected && device.speedBytesPerSec > 0
-              ? formatSpeed(device.speedBytesPerSec, speedUnit)
-              : '—'}
-          </div>
-        </div>
-        <div>
-          <span className="text-[11px] text-muted-foreground">Downloaded</span>
-          <div className="flex items-center gap-1.5 font-semibold text-foreground">
-            <span>{formatBytes(usedBytes)}</span>
-            {usedBytes > 0 && (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <button
-                      type="button"
-                      onClick={onResetUsage}
-                      className="cursor-pointer text-muted-foreground hover:text-foreground"
+      {/* Independent Transport Rows (Cellular, Phone Wi-Fi, Phone Ethernet) */}
+      <div className="flex flex-col gap-2">
+        {transports.map((t) => {
+          const tSpeed = liveSpeeds.get(t.networkId) ?? (t.transport === 'cellular' ? device.speedBytesPerSec : 0)
+          const tUsed = usageByNetwork[t.networkId] ?? 0
+          const tLimit = preferences[t.networkId]?.dataLimit
+          const tRemaining = tLimit !== undefined ? Math.max(0, tLimit - tUsed) : undefined
+          return (
+            <div
+              key={t.networkId}
+              className="flex flex-col gap-1.5 rounded-lg border border-border/60 bg-muted/30 px-3 py-2 font-mono text-[11.5px]"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  {t.transport === 'wifi' ? (
+                    <Wifi className="size-3.5 shrink-0 text-muted-foreground" />
+                  ) : (
+                    <Smartphone className="size-3.5 shrink-0 text-muted-foreground" />
+                  )}
+                  <span className="font-sans text-[12.5px] font-medium text-foreground">
+                    {transportTitle(t.transport)}
+                  </span>
+                  {!device.connected ? (
+                    <Badge variant="secondary" className="h-4 px-1.5 text-[10px] text-muted-foreground">
+                      Offline
+                    </Badge>
+                  ) : t.sameWan ? (
+                    <Badge
+                      variant="secondary"
+                      className="h-4 gap-1 bg-amber-500/10 px-1.5 text-[10px] text-amber-600 dark:text-amber-400"
                     >
-                      <RotateCcw className="size-3" />
-                    </button>
-                  }
-                />
-                <TooltipContent>Reset usage counter</TooltipContent>
-              </Tooltip>
-            )}
-          </div>
-        </div>
+                      <AlertTriangle className="size-2.5" />
+                      Same WAN · Rejected
+                    </Badge>
+                  ) : t.verified ? (
+                    <Badge
+                      variant="secondary"
+                      className="h-4 gap-1 bg-emerald-500/10 px-1.5 text-[10px] text-emerald-600 dark:text-emerald-400"
+                    >
+                      <CheckCircle2 className="size-2.5" />
+                      Validated
+                    </Badge>
+                  ) : (
+                    <Badge
+                      variant="secondary"
+                      className="h-4 gap-1 bg-muted px-1.5 text-[10px] text-muted-foreground"
+                    >
+                      {t.available ? 'Unverified' : 'Unavailable'}
+                    </Badge>
+                  )}
+                </div>
+                <div className="flex items-center gap-3 shrink-0 tabular-nums">
+                  <span className={tSpeed > 0 ? 'font-semibold text-[var(--color-phone)]' : 'text-muted-foreground'}>
+                    {device.connected && tSpeed > 0 ? formatSpeed(tSpeed, speedUnit) : 'Idle'}
+                  </span>
+                  <span className="text-foreground">
+                    {formatBytes(tUsed)}
+                    {tRemaining !== undefined ? ` (${formatBytes(tRemaining)} left)` : ''}
+                  </span>
+                  {tUsed > 0 && (
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <button
+                            type="button"
+                            onClick={() => onResetUsage(t.networkId)}
+                            aria-label={`Reset ${transportTitle(t.transport)} usage`}
+                            className="cursor-pointer text-muted-foreground hover:text-foreground"
+                          >
+                            <RotateCcw className="size-3" />
+                          </button>
+                        }
+                      />
+                      <TooltipContent>Reset usage counter</TooltipContent>
+                    </Tooltip>
+                  )}
+                </div>
+              </div>
+              {device.connected && t.sameWan && (
+                <div className="font-sans text-[11px] text-amber-600 dark:text-amber-400">
+                  Phone Wi-Fi shares the same WAN/public IP as your PC Wi-Fi, so it cannot add independent bandwidth.
+                </div>
+              )}
+              {device.connected && !t.verified && !t.sameWan && t.reason && (
+                <div className="font-sans text-[11px] text-muted-foreground">{t.reason}</div>
+              )}
+            </div>
+          )
+        })}
       </div>
 
       {/* Data Limit Configuration & Progress */}
       <div className="flex flex-col gap-2 pt-1">
         <div className="flex items-center justify-between text-[12px]">
-          <span className="text-[var(--text-secondary)]">Data cap</span>
+          <span className="text-[var(--text-secondary)]">Cellular data cap</span>
           <button
             type="button"
             onClick={handleToggleLimit}
@@ -238,7 +333,7 @@ export function PhoneDeviceCard({
                   {isLimitReached ? 'Data limit reached' : `${usagePercent.toFixed(0)}% used`}
                 </span>
                 <span className="text-muted-foreground">
-                  {formatBytes(usedBytes)} of {dataLimitBytes ? formatBytes(dataLimitBytes) : '—'}
+                  {formatBytes(usedBytes)} of {cellularLimit ? formatBytes(cellularLimit) : '—'}
                 </span>
               </div>
             </div>

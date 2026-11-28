@@ -1,4 +1,4 @@
-package com.plexo.phone
+package com.lightning.phone
 
 import org.junit.Assert.*
 import org.junit.Test

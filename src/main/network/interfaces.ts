@@ -5,6 +5,14 @@ import type { NetworkAddress, NetworkInterfaceInfo, NetworkInterfaceKind } from 
 import { testInterfaces } from '../testKnobs'
 import { classifyInterface } from './classifyInterface'
 import { getLinuxAdapters, type LinuxAdapter } from './linuxAdapters'
+import {
+  type AdapterRoutingInfo,
+  buildInterfaceDiagnostics,
+  getLinuxDefaultRouteDevices,
+  getWindowsRoutingInfo,
+  isVirtualAdapter,
+  probeInterfaceInternet
+} from './reachability'
 
 const execFileAsync = promisify(execFile)
 const DISCOVERY_TIMEOUT_MS = 5000
@@ -114,10 +122,18 @@ let labels: {
   lookup: Promise<[Map<string, string>, Map<string, WindowsAdapter>, Map<string, LinuxAdapter>]>
 } | null = null
 
+let routingCache: {
+  signature: string
+  lookup: Promise<[Map<string, AdapterRoutingInfo> | null, Set<string> | null]>
+} | null = null
+
+const lastLoggedIneligible = new Map<string, string>()
+
 /**
- * Active non-loopback interfaces, with every usable local address on each device.
+ * Discovers all non-loopback network interfaces along with gateway, virtual-adapter,
+ * OS metric, and internet-reachability diagnostics.
  */
-export async function listActiveInterfaces(): Promise<NetworkInterfaceInfo[]> {
+export async function listAllInterfacesWithDiagnostics(): Promise<NetworkInterfaceInfo[]> {
   const overridden = testInterfaces()
   if (overridden) return overridden
 
@@ -129,8 +145,20 @@ export async function listActiveInterfaces(): Promise<NetworkInterfaceInfo[]> {
       lookup: Promise.all([getMacHardwarePortNames(), getWindowsAdapters(), getLinuxAdapters()])
     }
   }
-  const [hardwarePorts, windowsAdapters, linuxAdapters] = await labels.lookup
-  const result: NetworkInterfaceInfo[] = []
+  const signature = Object.entries(all)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([d, addrs]) => `${d}:${(addrs ?? []).map((a) => a.address).sort().join(',')}`)
+    .join('|')
+  if (routingCache?.signature !== signature) {
+    routingCache = {
+      signature,
+      lookup: Promise.all([getWindowsRoutingInfo(), getLinuxDefaultRouteDevices()])
+    }
+  }
+
+  const [[hardwarePorts, windowsAdapters, linuxAdapters], [windowsRouting, linuxGateways]] =
+    await Promise.all([labels.lookup, routingCache.lookup])
+  const candidates: NetworkInterfaceInfo[] = []
 
   for (const [device, addresses] of Object.entries(all)) {
     if (!addresses) continue
@@ -172,19 +200,75 @@ export async function listActiveInterfaces(): Promise<NetworkInterfaceInfo[]> {
     else if (kind === 'other' && adapter?.NdisPhysicalMedium === 14) kind = 'ethernet'
 
     const displayName = linuxAdapter?.displayName ?? hardwareName ?? device
+    const virtual = isVirtualAdapter(device, adapter?.InterfaceDescription ?? displayName)
+    const winRoute = windowsRouting?.get(device)
+    const hasGateway =
+      windowsRouting !== null
+        ? Boolean(winRoute?.hasGateway)
+        : linuxGateways !== null
+          ? linuxGateways.has(device)
+          : true
 
-    result.push({
+    candidates.push({
       // A tethered phone keeps its saved name and color across replugs (see readUsbSerial).
       id: linuxAdapter?.usbSerial ? `usb:${linuxAdapter.usbSerial}` : device,
       device,
       displayName,
       addresses: usable,
       kind,
-      mac: addresses.find((addr) => addr.mac && addr.mac !== '00:00:00:00:00:00')?.mac
+      mac: addresses.find((addr) => addr.mac && addr.mac !== '00:00:00:00:00:00')?.mac,
+      diagnostics: buildInterfaceDiagnostics({
+        isVirtual: virtual,
+        hasGateway,
+        metric: winRoute?.metric
+      })
     })
   }
 
-  return result
+  // Probe actual outbound reachability only on non-virtual, gateway-backed adapters.
+  await Promise.all(
+    candidates.map(async (iface) => {
+      if (!iface.diagnostics || iface.diagnostics.isVirtual || !iface.diagnostics.hasGateway) return
+      const reachable = await probeInterfaceInternet(iface).catch(() => undefined)
+      iface.diagnostics = buildInterfaceDiagnostics({
+        isVirtual: false,
+        hasGateway: true,
+        internetReachable: reachable,
+        metric: iface.diagnostics.metric
+      })
+    })
+  )
+
+  for (const iface of candidates) {
+    const reason = iface.diagnostics?.ineligibleReason
+    if (reason && lastLoggedIneligible.get(iface.id) !== reason) {
+      lastLoggedIneligible.set(iface.id, reason)
+      console.info(`[lightning] adapter excluded (${iface.displayName}): ${reason}`)
+    } else if (!reason) {
+      lastLoggedIneligible.delete(iface.id)
+    }
+  }
+
+  return candidates
+}
+
+/**
+ * Active non-loopback interfaces eligible to carry internet download traffic.
+ * Virtual host-only adapters and LAN-only adapters without a default gateway are filtered out.
+ * Adapters failing outbound internet probes are also filtered out when at least one
+ * other adapter has verified internet reachability.
+ */
+export async function listActiveInterfaces(): Promise<NetworkInterfaceInfo[]> {
+  const overridden = testInterfaces()
+  if (overridden) return overridden
+
+  const all = await listAllInterfacesWithDiagnostics()
+  const withGateway = all.filter(
+    (iface) => !iface.diagnostics?.isVirtual && iface.diagnostics?.hasGateway !== false
+  )
+  const anyReachable = withGateway.some((iface) => iface.diagnostics?.internetReachable === true)
+  if (!anyReachable) return withGateway
+  return withGateway.filter((iface) => iface.diagnostics?.internetReachable !== false)
 }
 
 const POLL_MS = 1000

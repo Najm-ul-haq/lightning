@@ -36,7 +36,7 @@ let listeningOn: number | null = null
 const handoffs = new Map<string, Offer>()
 let extensionUsed = false
 
-/** Once an extension has connected, closing the window keeps Plexo in the tray, where the
+/** Once an extension has connected, closing the window keeps Lightning in the tray, where the
  * browser can still reach it. */
 export function keepsRunningForBrowser(): boolean {
   return listeningOn !== null && extensionUsed
@@ -58,7 +58,7 @@ export async function startBridge(bridgeHost: BridgeHost): Promise<void> {
       return
     }
   }
-  console.error(`[plexo] browser bridge: ports ${BRIDGE_PORTS.join(', ')} are all taken`)
+  console.error(`[lightning] browser bridge: ports ${BRIDGE_PORTS.join(', ')} are all taken`)
 }
 
 function end(res: ServerResponse, code: number, headers: Record<string, string> = {}): void {
@@ -105,7 +105,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, port: number): 
   if (req.method === 'GET' && path === '/ping') {
     noteExtension()
     return json(res, 200, cors, {
-      app: 'plexo',
+      app: 'lightning',
       version: app.getVersion(),
       api: BRIDGE_API
     } satisfies BridgePing)
@@ -125,6 +125,31 @@ async function handle(req: IncomingMessage, res: ServerResponse, port: number): 
     handoffs.delete(token)
     host.offer(offer)
     return json(res, 200, cors, {})
+  }
+  if (req.method === 'POST' && path === '/test-start') {
+    if (!host) return end(res, 503, cors)
+    const body = (await readJson(req)) as Record<string, unknown>
+    const url =
+      typeof body?.url === 'string'
+        ? body.url
+        : 'https://dl.google.com/chrome/install/ChromeStandaloneSetup64.exe'
+    const probe = await probeUrl(url)
+    if (probe.kind !== 'http') return end(res, 400, cors)
+    const downloadDir = app.getPath('downloads')
+    const id = await host.manager.start({
+      kind: 'http',
+      url: probe.finalUrl,
+      requestedUrl: url,
+      destinationDir: downloadDir,
+      suggestedFileName: probe.suggestedFileName ?? 'ChromeStandaloneSetup64.exe',
+      totalBytes: probe.totalBytes ?? 0,
+      supportsRanges: probe.supportsRanges,
+      interfaceIds: await host.manager.getAvailableInterfaceIds(),
+      etag: probe.etag,
+      lastModified: probe.lastModified,
+      usePhone: true
+    })
+    return json(res, 200, cors, { id, status: 'started' })
   }
   end(res, 404, cors)
 }

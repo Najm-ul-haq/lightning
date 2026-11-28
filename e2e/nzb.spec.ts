@@ -19,7 +19,7 @@ import {
   PROJECT_ROOT,
   test,
   treeSha,
-  type PlexoApp
+  type LightningApp
 } from './fixtures'
 import { NewsServer, type NewsFile, type NewsServerOptions } from './newsServer'
 import { seededBytes } from './origin'
@@ -41,7 +41,7 @@ const RELEASE = [
 let servers: NewsServer[] = []
 let folder: string
 test.beforeEach(async () => {
-  folder = await mkdtemp(join(tmpdir(), 'plexo-nzb-'))
+  folder = await mkdtemp(join(tmpdir(), 'lightning-nzb-'))
 })
 test.afterEach(async () => {
   await Promise.all(servers.map((server) => server.stop()))
@@ -63,11 +63,11 @@ async function nzbOnDisk(server: NewsServer, name = 'Test.Release.nzb'): Promise
 }
 
 async function useServer(
-  plexo: PlexoApp,
+  lightning: LightningApp,
   server: NewsServer,
   settings: Partial<UsenetServerInput> = {}
 ): Promise<void> {
-  await plexo.api.saveUsenetServer({
+  await lightning.api.saveUsenetServer({
     host: '127.0.0.1',
     port: server.port,
     tls: false,
@@ -145,12 +145,12 @@ async function httpProxy(): Promise<{
 }
 
 test.describe('NZB downloads', () => {
-  test('an NZB’s files, decoded byte for byte into their folder @smoke', async ({ plexo }) => {
+  test('an NZB’s files, decoded byte for byte into their folder @smoke', async ({ lightning }) => {
     const server = await newsServer()
-    await useServer(plexo, server)
+    await useServer(lightning, server)
 
-    const id = await plexo.start(await nzbOnDisk(server), server.expectedSha())
-    const done = await plexo.waitForNzbStatus('completed', 30_000)
+    const id = await lightning.start(await nzbOnDisk(server), server.expectedSha())
+    const done = await lightning.waitForNzbStatus('completed', 30_000)
     expect(done.id).toBe(id)
     expect(done.fileName).toBe('Test.Release')
     expect(done.server).toBe('127.0.0.1')
@@ -166,10 +166,10 @@ test.describe('NZB downloads', () => {
   })
 
   test('an indexer’s NZB link is downloaded and named from its headers @smoke', async ({
-    plexo
+    lightning
   }) => {
     const server = await newsServer()
-    await useServer(plexo, server)
+    await useServer(lightning, server)
     const indexer: Server = createServer((_request, response) => {
       response.writeHead(200, {
         'Content-Type': 'application/x-nzb',
@@ -181,12 +181,12 @@ test.describe('NZB downloads', () => {
     try {
       const { port } = indexer.address() as AddressInfo
       const link = `http://127.0.0.1:${port}/api?t=get&id=1&apikey=secret`
-      const probe = await plexo.api.probeUrl(link)
+      const probe = await lightning.api.probeUrl(link)
       expect(probe.kind).toBe('nzb')
       expect(probe.suggestedFileName).toBe('Indexer.Release')
 
-      await plexo.start(link, server.expectedSha())
-      const done = await plexo.waitForNzbStatus('completed', 30_000)
+      await lightning.start(link, server.expectedSha())
+      const done = await lightning.waitForNzbStatus('completed', 30_000)
       expect(done.fileName).toBe('Indexer.Release')
     } finally {
       indexer.close()
@@ -194,10 +194,10 @@ test.describe('NZB downloads', () => {
   })
 
   test('an indexer’s answer in plain XML: an NZB is taken, its error is shown', async ({
-    plexo
+    lightning
   }) => {
     const server = await newsServer()
-    await useServer(plexo, server)
+    await useServer(lightning, server)
     const indexer: Server = createServer((request, response) => {
       response.writeHead(200, { 'Content-Type': 'application/xml; charset=utf-8' })
       response.end(
@@ -210,9 +210,9 @@ test.describe('NZB downloads', () => {
     try {
       const { port } = indexer.address() as AddressInfo
       await expect(
-        plexo.api.probeUrl(`http://127.0.0.1:${port}/api?t=get&id=limit&apikey=secret`)
+        lightning.api.probeUrl(`http://127.0.0.1:${port}/api?t=get&id=limit&apikey=secret`)
       ).rejects.toThrow(/The indexer refused this link: Request limit reached \(error 500\)/)
-      const probe = await plexo.api.probeUrl(
+      const probe = await lightning.api.probeUrl(
         `http://127.0.0.1:${port}/api?t=get&id=1&apikey=secret`
       )
       expect(probe.kind).toBe('nzb')
@@ -221,14 +221,14 @@ test.describe('NZB downloads', () => {
     }
   })
 
-  test('articles the server doesn’t have are left as gaps, and counted', async ({ plexo }) => {
+  test('articles the server doesn’t have are left as gaps, and counted', async ({ lightning }) => {
     const server = await newsServer({
       missing: (article) => article.file === 0 && (article.number === 3 || article.number === 7)
     })
-    await useServer(plexo, server)
+    await useServer(lightning, server)
 
-    await plexo.start(await nzbOnDisk(server), server.expectedSha())
-    const done = await plexo.waitForNzbStatus('completed', 30_000)
+    await lightning.start(await nzbOnDisk(server), server.expectedSha())
+    const done = await lightning.waitForNzbStatus('completed', 30_000)
     expect(done.nzbFiles[0].missing).toBe(2)
     expect(done.missingBytes).toBeGreaterThan(0)
     expect(done.blocks.filter((block) => block.status === 'missing')).toHaveLength(2)
@@ -238,19 +238,19 @@ test.describe('NZB downloads', () => {
   })
 
   test('a server with none of the articles fails the download, leaving nothing', async ({
-    plexo
+    lightning
   }) => {
     const server = await newsServer({ missing: () => true })
-    await useServer(plexo, server)
+    await useServer(lightning, server)
 
-    await plexo.start(await nzbOnDisk(server), server.expectedSha())
-    const failed = await plexo.waitForNzbStatus('error', 30_000)
+    await lightning.start(await nzbOnDisk(server), server.expectedSha())
+    const failed = await lightning.waitForNzbStatus('error', 30_000)
     expect(failed.error).toMatch(/none of this NZB’s articles/)
     expect(failed.resumable).toBe(false)
   })
 
   test('a damaged article is fetched again; one damaged every time counts as missing', async ({
-    plexo
+    lightning
   }) => {
     const server = await newsServer({
       fault: (article, request) =>
@@ -260,12 +260,12 @@ test.describe('NZB downloads', () => {
             ? 'corrupt'
             : 'ok'
     })
-    await useServer(plexo, server)
+    await useServer(lightning, server)
 
     // The article damaged every time is a gap in its file.
     const expected = server.expectedSha((article) => article.file === 0 && article.number === 5)
-    await plexo.start(await nzbOnDisk(server), expected)
-    const done = await plexo.waitForNzbStatus('completed', 30_000)
+    await lightning.start(await nzbOnDisk(server), expected)
+    const done = await lightning.waitForNzbStatus('completed', 30_000)
     expect(done.nzbFiles[1].missing).toBe(0)
     expect(done.nzbFiles[0].missing).toBe(1)
     const fetches = (file: number, number: number): number =>
@@ -277,24 +277,24 @@ test.describe('NZB downloads', () => {
     expect(fetches(0, 5)).toBe(2)
   })
 
-  test('connections dropped or stalled mid-article are opened again', async ({ plexo }) => {
+  test('connections dropped or stalled mid-article are opened again', async ({ lightning }) => {
     const server = await newsServer({
       fault: (article, request) =>
         request > 1 ? 'ok' : article.number === 2 ? 'cut' : article.number === 4 ? 'stall' : 'ok'
     })
-    await useServer(plexo, server)
+    await useServer(lightning, server)
 
-    await plexo.start(await nzbOnDisk(server), server.expectedSha())
-    const done = await plexo.waitForNzbStatus('completed', 30_000)
+    await lightning.start(await nzbOnDisk(server), server.expectedSha())
+    const done = await lightning.waitForNzbStatus('completed', 30_000)
     expect(done.missingBytes).toBe(0)
     expect(done.networks[0].retries).toBeGreaterThan(0)
   })
 
-  test('signs in, and says so when the password is wrong', async ({ plexo }) => {
+  test('signs in, and says so when the password is wrong', async ({ lightning }) => {
     const server = await newsServer({ username: 'reader', password: 'right' })
-    await useServer(plexo, server, { username: 'reader', password: 'wrong' })
+    await useServer(lightning, server, { username: 'reader', password: 'wrong' })
     await expect(
-      plexo.api.testUsenetServer({
+      lightning.api.testUsenetServer({
         host: '127.0.0.1',
         port: server.port,
         tls: false,
@@ -303,29 +303,29 @@ test.describe('NZB downloads', () => {
       })
     ).rejects.toThrow(/username or password/)
 
-    await plexo.start(await nzbOnDisk(server), server.expectedSha())
-    const failed = await plexo.waitForNzbStatus('error', 30_000)
+    await lightning.start(await nzbOnDisk(server), server.expectedSha())
+    const failed = await lightning.waitForNzbStatus('error', 30_000)
     expect(failed.error).toMatch(/username or password/)
     expect(failed.resumable).toBe(true)
 
     // Fixed in the settings, the same download resumes and finishes.
-    await useServer(plexo, server, { username: 'reader', password: 'right' })
-    await plexo.api.resumeDownload(failed.id)
-    await plexo.waitForNzbStatus('completed', 30_000)
+    await useServer(lightning, server, { username: 'reader', password: 'right' })
+    await lightning.api.resumeDownload(failed.id)
+    await lightning.waitForNzbStatus('completed', 30_000)
   })
 
   test('a wrong password is put right from the failed download, then it starts again', async ({
-    plexo,
+    lightning,
     dirs
   }) => {
     const server = await newsServer({ username: 'reader', password: 'right' })
-    await useServer(plexo, server, { username: 'reader', password: 'wrong' })
+    await useServer(lightning, server, { username: 'reader', password: 'wrong' })
     const nzb = await nzbOnDisk(server)
-    await plexo.start(nzb, server.expectedSha())
-    const failed = await plexo.waitForNzbStatus('error', 30_000)
-    plexo.tracked.delete(failed.id)
+    await lightning.start(nzb, server.expectedSha())
+    const failed = await lightning.waitForNzbStatus('error', 30_000)
+    lightning.tracked.delete(failed.id)
 
-    const { page } = plexo
+    const { page } = lightning
     await page.getByText('Test.Release', { exact: true }).first().click()
     await page.getByRole('button', { name: /^Usenet server 127\.0\.0\.1/ }).click()
     const dialog = page.getByRole('dialog', { name: 'Usenet server' })
@@ -338,7 +338,7 @@ test.describe('NZB downloads', () => {
     await page.getByRole('button', { name: 'Download again' }).click()
     await expect(page.getByRole('textbox', { name: 'Link' })).toHaveValue(nzb)
     // Saved where the test looks, as the folder picker would choose it.
-    await plexo.evaluateMain(({ dialog }, dest) => {
+    await lightning.evaluateMain(({ dialog }, dest) => {
       dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [dest] })) as never
     }, dirs.dest)
     await page
@@ -347,24 +347,24 @@ test.describe('NZB downloads', () => {
       .getByRole('button', { name: 'Change' })
       .click()
     // The failed one is gone by now: the new one is what the folder gains.
-    await plexo.expectNextDownload(server.expectedSha())
+    await lightning.expectNextDownload(server.expectedSha())
     await expect(page.getByText('127.0.0.1', { exact: false }).first()).toBeVisible()
     await page.getByRole('button', { name: 'Download', exact: true }).click()
-    await plexo.waitForNzbStatus('completed', 30_000)
+    await lightning.waitForNzbStatus('completed', 30_000)
   })
 
   test('a server that turns every connection away is unreachable, not a strike', async ({
-    plexo
+    lightning
   }) => {
     const server = await newsServer()
     const { port } = server
     await server.stop()
     servers = []
-    await useServer(plexo, server, { port })
+    await useServer(lightning, server, { port })
 
-    await plexo.start(await nzbOnDisk(server), server.expectedSha())
+    await lightning.start(await nzbOnDisk(server), server.expectedSha())
     // Shown as it is for an HTTP server out of reach: one connection keeps trying, backing off.
-    await plexo.waitUntil(
+    await lightning.waitUntil(
       (state) =>
         state.kind === 'nzb' &&
         state.networks.find((network) => network.id === 'a')?.status === 'unreachable',
@@ -372,62 +372,62 @@ test.describe('NZB downloads', () => {
     )
   })
 
-  test('never more connections than the account allows', async ({ plexo }) => {
+  test('never more connections than the account allows', async ({ lightning }) => {
     const server = await newsServer({ maxConnections: 2, delayMs: 5 })
     // Set to more than the account has: the server turns the rest away.
-    await useServer(plexo, server, { connections: 6 })
+    await useServer(lightning, server, { connections: 6 })
 
-    await plexo.start(await nzbOnDisk(server), server.expectedSha())
-    const done = await plexo.waitForNzbStatus('completed', 30_000)
+    await lightning.start(await nzbOnDisk(server), server.expectedSha())
+    const done = await lightning.waitForNzbStatus('completed', 30_000)
     expect(server.refused).toBeGreaterThan(0)
     expect(done.missingBytes).toBe(0)
   })
 
-  test('without a news server set up, it says so before starting', async ({ plexo }) => {
+  test('without a news server set up, it says so before starting', async ({ lightning }) => {
     const server = await newsServer()
-    const probe = await plexo.api.probeUrl(await nzbOnDisk(server))
+    const probe = await lightning.api.probeUrl(await nzbOnDisk(server))
     expect(probe.kind).toBe('nzb')
-    expect(await plexo.api.usenetServer()).toBeNull()
-    await expect(plexo.start(await nzbOnDisk(server), server.expectedSha())).rejects.toThrow(
+    expect(await lightning.api.usenetServer()).toBeNull()
+    await expect(lightning.start(await nzbOnDisk(server), server.expectedSha())).rejects.toThrow(
       /Set up a news server/
     )
   })
 
   test('pause, quit, relaunch and resume: articles already in aren’t fetched again', async ({
-    plexo
+    lightning
   }) => {
     const server = await newsServer({ delayMs: 40 })
-    await useServer(plexo, server, { connections: 2 })
+    await useServer(lightning, server, { connections: 2 })
 
-    const id = await plexo.start(await nzbOnDisk(server), server.expectedSha())
-    await plexo.waitUntil((state) => state.kind === 'nzb' && countDone(state) >= 4)
-    await plexo.api.pauseDownload(id)
-    const paused = await plexo.waitForNzbStatus('paused')
+    const id = await lightning.start(await nzbOnDisk(server), server.expectedSha())
+    await lightning.waitUntil((state) => state.kind === 'nzb' && countDone(state) >= 4)
+    await lightning.api.pauseDownload(id)
+    const paused = await lightning.waitForNzbStatus('paused')
     const doneBefore = paused.blocks.filter((block) => block.status === 'completed').length
 
-    await plexo.relaunch()
+    await lightning.relaunch()
     // No keychain on a test runner: an account without a password is what survives a relaunch.
-    expect((await plexo.api.usenetServer())?.host).toBe('127.0.0.1')
+    expect((await lightning.api.usenetServer())?.host).toBe('127.0.0.1')
     const servedBefore = server.served.length
-    await plexo.api.resumeDownload(id)
-    await plexo.waitForNzbStatus('completed', 30_000)
+    await lightning.api.resumeDownload(id)
+    await lightning.waitForNzbStatus('completed', 30_000)
     expect(server.served.length - servedBefore).toBeLessThanOrEqual(
       server.articleCount - doneBefore + 2
     )
   })
 
-  test('goes through the proxy set on the network', async ({ plexo }) => {
+  test('goes through the proxy set on the network', async ({ lightning }) => {
     const server = await newsServer()
-    await useServer(plexo, server, { connections: 2 })
+    await useServer(lightning, server, { connections: 2 })
     const { targets, port, close } = await socksProxy()
     try {
-      await plexo.api.updateSettings({
+      await lightning.api.updateSettings({
         networkPreferences: {
           a: { proxy: { enabled: true, type: 'socks5', host: '127.0.0.1', port } }
         }
       })
-      await plexo.start(await nzbOnDisk(server), server.expectedSha())
-      await plexo.waitForNzbStatus('completed', 30_000)
+      await lightning.start(await nzbOnDisk(server), server.expectedSha())
+      await lightning.waitForNzbStatus('completed', 30_000)
       expect(targets.length).toBeGreaterThan(0)
       expect(new Set(targets)).toEqual(new Set([`127.0.0.1:${server.port}`]))
     } finally {
@@ -436,25 +436,25 @@ test.describe('NZB downloads', () => {
   })
 
   test('the server test goes through the proxy set on the network, as downloads do', async ({
-    plexo
+    lightning
   }) => {
     const server = await newsServer()
-    await useServer(plexo, server, { connections: 2 })
+    await useServer(lightning, server, { connections: 2 })
     const { targets, port, close } = await socksProxy()
     try {
-      await plexo.api.updateSettings({
+      await lightning.api.updateSettings({
         networkPreferences: {
           a: { proxy: { enabled: true, type: 'socks5', host: '127.0.0.1', port } }
         }
       })
       const input = { host: '127.0.0.1', port: server.port, tls: false, username: '' }
-      await plexo.api.testUsenetServer({ ...input, connections: 2 })
+      await lightning.api.testUsenetServer({ ...input, connections: 2 })
       expect(targets).toEqual([`127.0.0.1:${server.port}`])
 
       // The Test button in the server's settings, the same way.
-      const dialog = await openUsenetPage(plexo)
+      const dialog = await openUsenetPage(lightning)
       await dialog.getByRole('button', { name: 'Change server' }).click()
-      const form = plexo.page.getByRole('dialog', { name: 'Usenet server' })
+      const form = lightning.page.getByRole('dialog', { name: 'Usenet server' })
       await form.getByRole('button', { name: 'Test' }).click()
       await expect(form.getByText('Connected and signed in.')).toBeVisible()
       expect(targets).toEqual([`127.0.0.1:${server.port}`, `127.0.0.1:${server.port}`])
@@ -463,17 +463,17 @@ test.describe('NZB downloads', () => {
     }
   })
 
-  test('the server test goes through an HTTP proxy too', async ({ plexo }) => {
+  test('the server test goes through an HTTP proxy too', async ({ lightning }) => {
     const server = await newsServer()
-    await useServer(plexo, server, { connections: 2 })
+    await useServer(lightning, server, { connections: 2 })
     const { targets, port, close } = await httpProxy()
     try {
-      await plexo.api.updateSettings({
+      await lightning.api.updateSettings({
         networkPreferences: {
           a: { proxy: { enabled: true, type: 'http', host: '127.0.0.1', port } }
         }
       })
-      await plexo.api.testUsenetServer({
+      await lightning.api.testUsenetServer({
         host: '127.0.0.1',
         port: server.port,
         tls: false,
@@ -487,19 +487,19 @@ test.describe('NZB downloads', () => {
   })
 
   test('a proxy that turns the server away fails the server test, with what it said', async ({
-    plexo
+    lightning
   }) => {
     const server = await newsServer()
-    await useServer(plexo, server, { connections: 2 })
+    await useServer(lightning, server, { connections: 2 })
     const { targets, port, close } = await socksProxy({ refuse: true })
     try {
-      await plexo.api.updateSettings({
+      await lightning.api.updateSettings({
         networkPreferences: {
           a: { proxy: { enabled: true, type: 'socks5', host: '127.0.0.1', port } }
         }
       })
       await expect(
-        plexo.api.testUsenetServer({
+        lightning.api.testUsenetServer({
           host: '127.0.0.1',
           port: server.port,
           tls: false,
@@ -516,18 +516,18 @@ test.describe('NZB downloads', () => {
   })
 
   test('the server test skips a network left out of new downloads, and its proxy', async ({
-    plexo
+    lightning
   }) => {
     test.skip(!LAN_ADDRESS, 'needs a second local address')
     const server = await newsServer()
     const { targets, port, close } = await socksProxy()
     try {
-      await plexo.api.updateSettings({
+      await lightning.api.updateSettings({
         networkPreferences: {
           a: { off: true, proxy: { enabled: true, type: 'socks5', host: '127.0.0.1', port } }
         }
       })
-      await plexo.api.testUsenetServer({
+      await lightning.api.testUsenetServer({
         host: '127.0.0.1',
         port: server.port,
         tls: false,
@@ -540,13 +540,13 @@ test.describe('NZB downloads', () => {
     }
   })
 
-  test('the server test says when nothing is listening on the port', async ({ plexo }) => {
+  test('the server test says when nothing is listening on the port', async ({ lightning }) => {
     const closed = createTcpServer()
     await new Promise<void>((resolve) => closed.listen(0, '127.0.0.1', resolve))
     const { port } = closed.address() as AddressInfo
     await new Promise<void>((resolve) => closed.close(() => resolve()))
     await expect(
-      plexo.api.testUsenetServer({
+      lightning.api.testUsenetServer({
         host: '127.0.0.1',
         port,
         tls: false,
@@ -556,25 +556,25 @@ test.describe('NZB downloads', () => {
     ).rejects.toThrow(`127.0.0.1 isn’t accepting connections on port ${port}.`)
   })
 
-  test('the server test says when the address can’t be found', async ({ plexo }) => {
+  test('the server test says when the address can’t be found', async ({ lightning }) => {
     await expect(
-      plexo.api.testUsenetServer({
-        host: 'news.plexo-test.invalid',
+      lightning.api.testUsenetServer({
+        host: 'news.lightning-test.invalid',
         port: 119,
         tls: false,
         username: '',
         connections: 2
       })
-    ).rejects.toThrow('Couldn’t find news.plexo-test.invalid. Check the address.')
+    ).rejects.toThrow('Couldn’t find news.lightning-test.invalid. Check the address.')
   })
 
-  test('shares the connections across both networks', async ({ plexo }) => {
+  test('shares the connections across both networks', async ({ lightning }) => {
     test.skip(!LAN_ADDRESS, 'needs a second local address')
     const server = await newsServer({ delayMs: 5 })
-    await useServer(plexo, server, { connections: 4 })
+    await useServer(lightning, server, { connections: 4 })
 
-    await plexo.start(await nzbOnDisk(server), server.expectedSha(), { networks: ['a', 'b'] })
-    const done = await plexo.waitForNzbStatus('completed', 30_000)
+    await lightning.start(await nzbOnDisk(server), server.expectedSha(), { networks: ['a', 'b'] })
+    const done = await lightning.waitForNzbStatus('completed', 30_000)
     const from = new Set(server.served.map((article) => article.from))
     expect(from).toEqual(new Set(['127.0.0.1', LAN_ADDRESS]))
     for (const network of done.networks.filter((network) => network.enabled)) {
@@ -584,11 +584,11 @@ test.describe('NZB downloads', () => {
 })
 
 async function useBackup(
-  plexo: PlexoApp,
+  lightning: LightningApp,
   server: NewsServer,
   settings: Partial<UsenetServerInput> = {}
 ): Promise<void> {
-  await plexo.api.saveUsenetBackup({
+  await lightning.api.saveUsenetBackup({
     host: '127.0.0.1',
     port: server.port,
     tls: false,
@@ -607,18 +607,18 @@ test.describe('Backup news server', () => {
   const lacking = (article: { file: number; number: number }): boolean =>
     article.file === 0 && (article.number === 3 || article.number === 7)
 
-  test('articles the news server doesn’t have come from the backup server', async ({ plexo }) => {
+  test('articles the news server doesn’t have come from the backup server', async ({ lightning }) => {
     const main = await newsServer({ missing: lacking })
     const backup = await newsServer()
-    await useServer(plexo, main)
-    await useBackup(plexo, backup)
+    await useServer(lightning, main)
+    await useBackup(lightning, backup)
 
     // Nothing missing in the end: the backup server filled the gaps.
-    await plexo.start(
+    await lightning.start(
       await nzbOnDisk(main),
       main.expectedSha(() => false)
     )
-    const done = await plexo.waitForNzbStatus('completed', 30_000)
+    const done = await lightning.waitForNzbStatus('completed', 30_000)
     expect(done.missingBytes).toBe(0)
     expect(done.fromBackup).toBe(2)
     expect(done.backupError).toBeUndefined()
@@ -626,54 +626,54 @@ test.describe('Backup news server', () => {
     expect(backup.served.every((article) => article.fault === 'ok')).toBe(true)
     expect(askedFor(backup).size).toBe(2)
     // The complete screen says so too, not only the downloading one.
-    await plexo.page.getByText('Test.Release', { exact: true }).first().click()
-    await expect(plexo.page.getByText('2 articles came from the backup server.')).toBeVisible()
+    await lightning.page.getByText('Test.Release', { exact: true }).first().click()
+    await expect(lightning.page.getByText('2 articles came from the backup server.')).toBeVisible()
   })
 
-  test('an article neither server has counts as missing', async ({ plexo }) => {
+  test('an article neither server has counts as missing', async ({ lightning }) => {
     const main = await newsServer({ missing: lacking })
     const backup = await newsServer({
       missing: (article) => article.file === 0 && article.number === 7
     })
-    await useServer(plexo, main)
-    await useBackup(plexo, backup)
+    await useServer(lightning, main)
+    await useBackup(lightning, backup)
 
     const expected = main.expectedSha((article) => article.file === 0 && article.number === 7)
-    await plexo.start(await nzbOnDisk(main), expected)
-    const done = await plexo.waitForNzbStatus('completed', 30_000)
+    await lightning.start(await nzbOnDisk(main), expected)
+    const done = await lightning.waitForNzbStatus('completed', 30_000)
     expect(done.nzbFiles[0].missing).toBe(1)
     expect(done.fromBackup).toBe(1)
     expect(done.blocks.filter((block) => block.status === 'missing')).toHaveLength(1)
   })
 
-  test('the backup server isn’t connected to while nothing is missing', async ({ plexo }) => {
+  test('the backup server isn’t connected to while nothing is missing', async ({ lightning }) => {
     const main = await newsServer()
     const backup = await newsServer()
-    await useServer(plexo, main)
-    await useBackup(plexo, backup)
+    await useServer(lightning, main)
+    await useBackup(lightning, backup)
 
-    await plexo.start(await nzbOnDisk(main), main.expectedSha())
-    const done = await plexo.waitForNzbStatus('completed', 30_000)
+    await lightning.start(await nzbOnDisk(main), main.expectedSha())
+    const done = await lightning.waitForNzbStatus('completed', 30_000)
     expect(done.fromBackup).toBeUndefined()
     expect(backup.connections).toBe(0)
   })
 
   test('a backup server out of reach is waited for, and the download finishes once it answers', async ({
-    plexo
+    lightning
   }) => {
     const main = await newsServer({ missing: lacking })
     const backup = await newsServer()
     const { port } = backup
     await backup.stop()
-    await useServer(plexo, main)
-    await useBackup(plexo, backup, { port })
+    await useServer(lightning, main)
+    await useBackup(lightning, backup, { port })
 
-    await plexo.start(
+    await lightning.start(
       await nzbOnDisk(main),
       main.expectedSha(() => false)
     )
     // Not given up on: it keeps trying, and the download waits for it.
-    const waiting = await plexo.waitUntil(
+    const waiting = await lightning.waitUntil(
       (state) => state.kind === 'nzb' && /can’t be reached/.test(state.backupError ?? ''),
       15_000
     )
@@ -681,35 +681,35 @@ test.describe('Backup news server', () => {
     expect(waiting.kind === 'nzb' && waiting.missingBytes).toBe(0)
 
     await backup.start(port)
-    const done = await plexo.waitForNzbStatus('completed', 30_000)
+    const done = await lightning.waitForNzbStatus('completed', 30_000)
     expect(done.missingBytes).toBe(0)
     expect(done.fromBackup).toBe(2)
     expect(done.backupError).toBeUndefined()
   })
 
   test('a backup server that turns the sign-in down leaves the articles missing', async ({
-    plexo
+    lightning
   }) => {
     const main = await newsServer({ missing: lacking })
     const backup = await newsServer({ username: 'reader', password: 'right' })
-    await useServer(plexo, main)
-    await useBackup(plexo, backup, { username: 'reader', password: 'right' })
+    await useServer(lightning, main)
+    await useBackup(lightning, backup, { username: 'reader', password: 'right' })
     // Tested with the backup's saved password, not the news server's.
     const input = { host: '127.0.0.1', port: backup.port, tls: false, username: 'reader' }
-    await plexo.api.testUsenetServer({ ...input, connections: 2 }, true)
-    await expect(plexo.api.testUsenetServer({ ...input, connections: 2 })).rejects.toThrow(
+    await lightning.api.testUsenetServer({ ...input, connections: 2 }, true)
+    await expect(lightning.api.testUsenetServer({ ...input, connections: 2 })).rejects.toThrow(
       /username or password/
     )
 
-    await useBackup(plexo, backup, { username: 'reader', password: 'wrong' })
-    await plexo.start(await nzbOnDisk(main), main.expectedSha())
-    const done = await plexo.waitForNzbStatus('completed', 30_000)
+    await useBackup(lightning, backup, { username: 'reader', password: 'wrong' })
+    await lightning.start(await nzbOnDisk(main), main.expectedSha())
+    const done = await lightning.waitForNzbStatus('completed', 30_000)
     expect(done.nzbFiles[0].missing).toBe(2)
     expect(done.backupError).toMatch(/didn’t accept the username or password/)
   })
 
   test('fixed after it turned the sign-in down, the backup server sends what was missing on a resume', async ({
-    plexo
+    lightning
   }) => {
     // The first articles, so they're missing well before the download is done.
     const main = await newsServer({
@@ -717,21 +717,21 @@ test.describe('Backup news server', () => {
       delayMs: 200
     })
     const backup = await newsServer({ username: 'reader', password: 'right' })
-    await useServer(plexo, main, { connections: 2 })
-    await useBackup(plexo, backup, { username: 'reader', password: 'wrong' })
+    await useServer(lightning, main, { connections: 2 })
+    await useBackup(lightning, backup, { username: 'reader', password: 'wrong' })
 
-    const id = await plexo.start(
+    const id = await lightning.start(
       await nzbOnDisk(main),
       main.expectedSha(() => false)
     )
-    await plexo.waitUntil((state) => state.kind === 'nzb' && state.nzbFiles[0].missing === 2)
-    await plexo.api.pauseDownload(id)
-    const paused = await plexo.waitForNzbStatus('paused')
+    await lightning.waitUntil((state) => state.kind === 'nzb' && state.nzbFiles[0].missing === 2)
+    await lightning.api.pauseDownload(id)
+    const paused = await lightning.waitForNzbStatus('paused')
     expect(paused.backupError).toMatch(/didn’t accept the username or password/)
 
-    await useBackup(plexo, backup, { username: 'reader', password: 'right' })
-    await plexo.api.resumeDownload(id)
-    const done = await plexo.waitForNzbStatus('completed', 30_000)
+    await useBackup(lightning, backup, { username: 'reader', password: 'right' })
+    await lightning.api.resumeDownload(id)
+    const done = await lightning.waitForNzbStatus('completed', 30_000)
     expect(done.missingBytes).toBe(0)
     expect(done.nzbFiles[0].missing).toBe(0)
     expect(done.fromBackup).toBe(2)
@@ -739,24 +739,24 @@ test.describe('Backup news server', () => {
   })
 
   test('through the proxy set on the network, the backup server is connected to as well', async ({
-    plexo
+    lightning
   }) => {
     const main = await newsServer({ missing: lacking })
     const backup = await newsServer()
-    await useServer(plexo, main, { connections: 2 })
-    await useBackup(plexo, backup)
+    await useServer(lightning, main, { connections: 2 })
+    await useBackup(lightning, backup)
     const { targets, port, close } = await socksProxy()
     try {
-      await plexo.api.updateSettings({
+      await lightning.api.updateSettings({
         networkPreferences: {
           a: { proxy: { enabled: true, type: 'socks5', host: '127.0.0.1', port } }
         }
       })
-      await plexo.start(
+      await lightning.start(
         await nzbOnDisk(main),
         main.expectedSha(() => false)
       )
-      const done = await plexo.waitForNzbStatus('completed', 30_000)
+      const done = await lightning.waitForNzbStatus('completed', 30_000)
       expect(done.missingBytes).toBe(0)
       expect(done.fromBackup).toBe(2)
       // Every connection the backup server took came through the proxy, none past it.
@@ -772,20 +772,20 @@ test.describe('Backup news server', () => {
   })
 
   test('an article damaged every time on the news server comes from the backup, counted once', async ({
-    plexo
+    lightning
   }) => {
     const damaged = (article: { file: number; number: number }): boolean =>
       article.file === 0 && (article.number === 2 || article.number === 5)
     const main = await newsServer({ fault: (article) => (damaged(article) ? 'corrupt' : 'ok') })
     const backup = await newsServer()
-    await useServer(plexo, main)
-    await useBackup(plexo, backup)
+    await useServer(lightning, main)
+    await useBackup(lightning, backup)
 
-    await plexo.start(
+    await lightning.start(
       await nzbOnDisk(main),
       main.expectedSha(() => false)
     )
-    const done = await plexo.waitForNzbStatus('completed', 30_000)
+    const done = await lightning.waitForNzbStatus('completed', 30_000)
     expect(done.missingBytes).toBe(0)
     expect(done.nzbFiles.every((file) => file.missing === 0)).toBe(true)
     expect(done.fromBackup).toBe(2)
@@ -798,20 +798,20 @@ test.describe('Backup news server', () => {
 
   test.describe('a network with no route to the backup server', () => {
     // a reaches both servers over IPv4; c, IPv6 only, reaches only the news server ("localhost").
-    test.use({ appEnv: { PLEXO_E2E_INTERFACES: 'a=127.0.0.1,c=::1' } })
+    test.use({ appEnv: { LIGHTNING_E2E_INTERFACES: 'a=127.0.0.1,c=::1' } })
 
-    test('leaves the backup server to the networks that have one', async ({ plexo }) => {
+    test('leaves the backup server to the networks that have one', async ({ lightning }) => {
       const main = await newsServer({ missing: lacking, dualStack: true })
       const backup = await newsServer()
-      await useServer(plexo, main, { host: 'localhost' })
-      await useBackup(plexo, backup)
+      await useServer(lightning, main, { host: 'localhost' })
+      await useBackup(lightning, backup)
 
-      await plexo.start(
+      await lightning.start(
         await nzbOnDisk(main),
         main.expectedSha(() => false),
         { networks: ['a', 'c'] }
       )
-      const done = await plexo.waitForNzbStatus('completed', 30_000)
+      const done = await lightning.waitForNzbStatus('completed', 30_000)
       expect(done.missingBytes).toBe(0)
       expect(done.fromBackup).toBe(2)
       expect(done.backupError).toBeUndefined()
@@ -822,10 +822,10 @@ test.describe('Backup news server', () => {
   })
 
   test.describe('a news server answering only 430 for a while', () => {
-    test.use({ appEnv: { PLEXO_E2E_SILENT_MS: '1500' } })
+    test.use({ appEnv: { LIGHTNING_E2E_SILENT_MS: '1500' } })
 
     test('is still reachable when a connection drops, so the backup keeps its share', async ({
-      plexo
+      lightning
     }) => {
       // One connection: the 430s come one after another for 3 s, longer than SILENT_MS, then the
       // connection drops three times on the next article before it comes.
@@ -837,18 +837,18 @@ test.describe('Backup news server', () => {
         delayMs: 100
       })
       const backup = await newsServer({ articleBytes: 4 * KB })
-      await useServer(plexo, main, { connections: 1 })
-      await useBackup(plexo, backup)
+      await useServer(lightning, main, { connections: 1 })
+      await useBackup(lightning, backup)
 
-      await plexo.start(
+      await lightning.start(
         await nzbOnDisk(main),
         main.expectedSha(() => false),
         { networks: ['a'] }
       )
-      const done = await plexo.waitForNzbStatus('completed', 30_000)
+      const done = await lightning.waitForNzbStatus('completed', 30_000)
       expect(done.fromBackup).toBe(30)
       // Out of reach would have cut the backup to one connection (see shareConnections).
-      const unreachable = plexo.sessions
+      const unreachable = lightning.sessions
         .flat()
         .some((state) => state.networks.some((network) => network.status === 'unreachable'))
       expect(unreachable).toBe(false)
@@ -856,30 +856,30 @@ test.describe('Backup news server', () => {
   })
 
   test('a backup server connection waits for the next missing article, not a new sign-in', async ({
-    plexo
+    lightning
   }) => {
     // Gaps scattered through the NZB, a few articles apart.
     const main = await newsServer({ missing: (article) => article.number % 4 === 0, delayMs: 100 })
     const backup = await newsServer()
-    await useServer(plexo, main, { connections: 2 })
-    await useBackup(plexo, backup, { connections: 2 })
+    await useServer(lightning, main, { connections: 2 })
+    await useBackup(lightning, backup, { connections: 2 })
 
-    await plexo.start(
+    await lightning.start(
       await nzbOnDisk(main),
       main.expectedSha(() => false),
       { networks: ['a'] }
     )
-    const done = await plexo.waitForNzbStatus('completed', 30_000)
+    const done = await lightning.waitForNzbStatus('completed', 30_000)
     expect(done.fromBackup).toBe(main.missingCount)
     expect(backup.connections).toBeLessThanOrEqual(2)
   })
 })
 
 /** Speed & data limits, on its Usenet page. */
-async function openUsenetPage(plexo: PlexoApp): Promise<Locator> {
-  await plexo.page.getByRole('button', { name: /^\d+ networks?/ }).click()
-  await plexo.page.getByRole('button', { name: 'Speed & data limits', exact: true }).click()
-  const dialog = plexo.page.getByRole('dialog', { name: 'Speed & data limits' })
+async function openUsenetPage(lightning: LightningApp): Promise<Locator> {
+  await lightning.page.getByRole('button', { name: /^\d+ networks?/ }).click()
+  await lightning.page.getByRole('button', { name: 'Speed & data limits', exact: true }).click()
+  const dialog = lightning.page.getByRole('dialog', { name: 'Speed & data limits' })
   await dialog.getByRole('button', { name: /^Usenet/ }).click()
   return dialog
 }
@@ -900,10 +900,10 @@ async function indexerFor(server: NewsServer): Promise<{ link: string; close: ()
 
 test.describe('Usenet settings', () => {
   test('the switch in Speed & data limits is saved with the server and kept on restart', async ({
-    plexo
+    lightning
   }) => {
     const server = await newsServer()
-    const file = join(plexo.dirs.userData, 'usenet-server.json')
+    const file = join(lightning.dirs.userData, 'usenet-server.json')
     // Saved before there was a switch: on. Its password sealed by a keychain this session can't
     // open (another login's, say).
     const password = Buffer.from('sealed elsewhere').toString('base64')
@@ -911,62 +911,62 @@ test.describe('Usenet settings', () => {
       file,
       JSON.stringify({ host: '127.0.0.1', port: server.port, tls: false, connections: 3, password })
     )
-    await plexo.relaunch()
-    expect((await plexo.api.usenetServer())?.enabled).toBe(true)
+    await lightning.relaunch()
+    expect((await lightning.api.usenetServer())?.enabled).toBe(true)
 
-    let dialog = await openUsenetPage(plexo)
+    let dialog = await openUsenetPage(lightning)
     await expect(dialog.getByText(`127.0.0.1:${server.port}`)).toBeVisible()
     await dialog.getByRole('switch', { name: 'Usenet downloads' }).click()
     // Nothing changes until Save.
-    expect((await plexo.api.usenetServer())?.enabled).toBe(true)
+    expect((await lightning.api.usenetServer())?.enabled).toBe(true)
     await dialog.getByRole('button', { name: 'Save', exact: true }).click()
     await expect(dialog).toBeHidden()
-    expect(await plexo.api.usenetServer()).toMatchObject({ enabled: false, connections: 3 })
+    expect(await lightning.api.usenetServer()).toMatchObject({ enabled: false, connections: 3 })
     // Kept for a session that can unseal it.
     expect(JSON.parse(await readFile(file, 'utf-8')).password).toBe(password)
 
-    await plexo.relaunch()
-    expect((await plexo.api.usenetServer())?.enabled).toBe(false)
-    dialog = await openUsenetPage(plexo)
+    await lightning.relaunch()
+    expect((await lightning.api.usenetServer())?.enabled).toBe(false)
+    dialog = await openUsenetPage(lightning)
     await expect(dialog.getByRole('switch', { name: 'Usenet downloads' })).not.toBeChecked()
     // Saving the server from its own form leaves the switch as it is.
     await dialog.getByRole('button', { name: 'Change server' }).click()
-    const form = plexo.page.getByRole('dialog', { name: 'Usenet server' })
+    const form = lightning.page.getByRole('dialog', { name: 'Usenet server' })
     await form.getByLabel('Connections').fill('5')
     await form.getByRole('button', { name: 'Save' }).click()
     await expect(form).toBeHidden()
-    expect(await plexo.api.usenetServer()).toMatchObject({ enabled: false, connections: 5 })
+    expect(await lightning.api.usenetServer()).toMatchObject({ enabled: false, connections: 5 })
     // Its password field left blank, which can't show a password this session can't unseal.
     expect(JSON.parse(await readFile(file, 'utf-8')).password).toBe(password)
   })
 
   test('off, an NZB is no Usenet download, and a running one stops connecting and waits', async ({
-    plexo
+    lightning
   }) => {
     const server = await newsServer({ delayMs: 40 })
-    await useServer(plexo, server, { connections: 2 })
+    await useServer(lightning, server, { connections: 2 })
     const nzb = await nzbOnDisk(server)
-    const id = await plexo.start(nzb, server.expectedSha())
-    await plexo.waitUntil((state) => state.kind === 'nzb' && countDone(state) >= 2)
+    const id = await lightning.start(nzb, server.expectedSha())
+    await lightning.waitUntil((state) => state.kind === 'nzb' && countDone(state) >= 2)
 
-    await useServer(plexo, server, { connections: 2, enabled: false })
+    await useServer(lightning, server, { connections: 2, enabled: false })
     await expect
-      .poll(async () => (await plexo.byId(id))?.status, { timeout: 10_000 })
+      .poll(async () => (await lightning.byId(id))?.status, { timeout: 10_000 })
       .toBe('queued')
     await new Promise((resolve) => setTimeout(resolve, 200))
     const served = server.served.length
     // Paused and resumed while off, it fails before it connects.
-    await plexo.api.pauseDownload(id)
-    await plexo.api.resumeDownload(id)
-    await expect.poll(async () => (await plexo.byId(id))?.status, { timeout: 10_000 }).toBe('error')
-    expect((await plexo.byId(id))?.error).toMatch(/Usenet downloads are off/)
+    await lightning.api.pauseDownload(id)
+    await lightning.api.resumeDownload(id)
+    await expect.poll(async () => (await lightning.byId(id))?.status, { timeout: 10_000 }).toBe('error')
+    expect((await lightning.byId(id))?.error).toMatch(/Usenet downloads are off/)
     expect(server.served.length).toBe(served)
 
     // An NZB file can't be downloaded; one by link is a plain file, for another newsreader.
-    await expect(plexo.api.probeUrl(nzb)).rejects.toThrow(/Usenet downloads are off/)
+    await expect(lightning.api.probeUrl(nzb)).rejects.toThrow(/Usenet downloads are off/)
     const indexer = await indexerFor(server)
     try {
-      const probe = await plexo.api.probeUrl(indexer.link)
+      const probe = await lightning.api.probeUrl(indexer.link)
       expect(probe.kind).toBe('http')
       expect(probe.suggestedFileName).toBe('Indexer.Release.nzb')
     } finally {
@@ -974,58 +974,58 @@ test.describe('Usenet settings', () => {
     }
 
     // Back on, the download picks up where it stopped.
-    await useServer(plexo, server, { connections: 2, enabled: true })
-    await plexo.api.resumeDownload(id)
-    await plexo.waitForNzbStatus('completed', 30_000)
+    await useServer(lightning, server, { connections: 2, enabled: true })
+    await lightning.api.resumeDownload(id)
+    await lightning.waitForNzbStatus('completed', 30_000)
   })
 
   test('off, running and queued NZBs wait rather than fail, and start once it’s back on', async ({
-    plexo
+    lightning
   }) => {
-    await plexo.api.updateSettings({ downloadsAtOnce: 1 })
+    await lightning.api.updateSettings({ downloadsAtOnce: 1 })
     const server = await newsServer({ delayMs: 40 })
-    await useServer(plexo, server, { connections: 2 })
-    const running = await plexo.start(
+    await useServer(lightning, server, { connections: 2 })
+    const running = await lightning.start(
       await nzbOnDisk(server, 'First.Release.nzb'),
       server.expectedSha()
     )
-    await plexo.waitUntil((state) => state.id === running && countDone(expectNzb(state)) >= 2)
-    const queued = await plexo.start(
+    await lightning.waitUntil((state) => state.id === running && countDone(expectNzb(state)) >= 2)
+    const queued = await lightning.start(
       await nzbOnDisk(server, 'Second.Release.nzb'),
       server.expectedSha()
     )
-    expect((await plexo.byId(queued))?.status).toBe('queued')
+    expect((await lightning.byId(queued))?.status).toBe('queued')
 
-    await useServer(plexo, server, { connections: 2, enabled: false })
+    await useServer(lightning, server, { connections: 2, enabled: false })
     // The running one goes back in the queue, which makes room (see pause): the queued one still
     // waits.
     await expect
-      .poll(async () => (await plexo.byId(running))?.status, { timeout: 10_000 })
+      .poll(async () => (await lightning.byId(running))?.status, { timeout: 10_000 })
       .toBe('queued')
     await new Promise((resolve) => setTimeout(resolve, 200))
-    const waiting = expectNzb((await plexo.byId(queued))!)
+    const waiting = expectNzb((await lightning.byId(queued))!)
     expect(waiting.status).toBe('queued')
     expect(countDone(waiting)).toBe(0)
     expect(waiting.streams).toHaveLength(0)
-    expect((await plexo.byId(running))?.status).toBe('queued')
+    expect((await lightning.byId(running))?.status).toBe('queued')
 
     // Back on, both start without being asked.
-    await useServer(plexo, server, { connections: 2, enabled: true })
+    await useServer(lightning, server, { connections: 2, enabled: true })
     for (const id of [running, queued]) {
       await expect
-        .poll(async () => (await plexo.byId(id))?.status, { timeout: 30_000 })
+        .poll(async () => (await lightning.byId(id))?.status, { timeout: 30_000 })
         .toBe('completed')
     }
   })
 
-  test('the news server is set up from Speed & data limits', async ({ plexo }) => {
+  test('the news server is set up from Speed & data limits', async ({ lightning }) => {
     const server = await newsServer()
-    const dialog = await openUsenetPage(plexo)
+    const dialog = await openUsenetPage(lightning)
     await expect(dialog.getByText('No news server set up')).toBeVisible()
     await expect(dialog.getByRole('switch', { name: 'Usenet downloads' })).toBeDisabled()
     await dialog.getByRole('button', { name: 'Set up server' }).click()
 
-    const form = plexo.page.getByRole('dialog', { name: 'Usenet server' })
+    const form = lightning.page.getByRole('dialog', { name: 'Usenet server' })
     await form.getByLabel('Server').fill('127.0.0.1')
     await form.getByRole('switch', { name: 'SSL' }).click()
     await form.getByLabel('Port').fill(String(server.port))
@@ -1037,35 +1037,35 @@ test.describe('Usenet settings', () => {
     await expect(dialog.getByRole('switch', { name: 'Usenet downloads' })).toBeChecked()
     // Saved already: the server's own Save is what counts, not Cancel here.
     await dialog.getByRole('button', { name: 'Cancel' }).click()
-    expect(await plexo.api.usenetServer()).toMatchObject({
+    expect(await lightning.api.usenetServer()).toMatchObject({
       enabled: true,
       host: '127.0.0.1',
       port: server.port,
       tls: false,
       connections: 2
     })
-    await plexo.start(await nzbOnDisk(server), server.expectedSha())
-    await plexo.waitForNzbStatus('completed', 30_000)
+    await lightning.start(await nzbOnDisk(server), server.expectedSha())
+    await lightning.waitForNzbStatus('completed', 30_000)
   })
 
   test('a saved password goes only to the server and username it was saved for', async ({
-    plexo
+    lightning
   }) => {
     const server = await newsServer({ username: 'reader', password: 'right' })
     const elsewhere = { host: 'old.example.com', username: 'reader', password: 'old-secret' }
-    await useServer(plexo, server, elsewhere)
-    await useBackup(plexo, server, elsewhere)
+    await useServer(lightning, server, elsewhere)
+    await useBackup(lightning, server, elsewhere)
     // Moved to this server without the password typed again: neither role sends the old one here.
     const moved = { host: '127.0.0.1', port: server.port, tls: false, username: 'reader' }
     for (const backup of [false, true]) {
       await expect(
-        plexo.api.testUsenetServer({ ...moved, connections: 2 }, backup)
+        lightning.api.testUsenetServer({ ...moved, connections: 2 }, backup)
       ).rejects.toThrow(/username or password/)
     }
 
-    let dialog = await openUsenetPage(plexo)
+    let dialog = await openUsenetPage(lightning)
     await dialog.getByRole('button', { name: 'Change server' }).click()
-    const form = plexo.page.getByRole('dialog', { name: 'Usenet server' })
+    const form = lightning.page.getByRole('dialog', { name: 'Usenet server' })
     await expect(form.getByLabel('Password')).toHaveAttribute('placeholder', 'Saved')
     await form.getByLabel('Server').fill('127.0.0.1')
     await expect(form.getByLabel('Password')).toHaveAttribute('placeholder', '')
@@ -1075,13 +1075,13 @@ test.describe('Usenet settings', () => {
     await form.getByRole('button', { name: 'Save' }).click()
     await expect(form).toBeHidden()
     expect(server.passwords).not.toContain('old-secret')
-    expect((await plexo.api.usenetServer())?.hasPassword).toBe(false)
+    expect((await lightning.api.usenetServer())?.hasPassword).toBe(false)
     await dialog.getByRole('button', { name: 'Cancel' }).click()
 
     // The same server and username: the saved password is still used.
-    await useServer(plexo, server, { username: 'reader', password: 'right' })
-    await plexo.api.testUsenetServer({ ...moved, connections: 2 })
-    dialog = await openUsenetPage(plexo)
+    await useServer(lightning, server, { username: 'reader', password: 'right' })
+    await lightning.api.testUsenetServer({ ...moved, connections: 2 })
+    dialog = await openUsenetPage(lightning)
     await dialog.getByRole('button', { name: 'Change server' }).click()
     await expect(form.getByLabel('Password')).toHaveAttribute('placeholder', 'Saved')
     await expect(form.getByText(/^Enter the password/)).toBeHidden()
@@ -1092,23 +1092,23 @@ test.describe('Usenet settings', () => {
 
 test.describe('Backup server settings', () => {
   test('set up from the Usenet page, kept on restart, and an older file still loads', async ({
-    plexo
+    lightning
   }) => {
     const main = await newsServer()
     const backup = await newsServer()
-    const file = join(plexo.dirs.userData, 'usenet-server.json')
+    const file = join(lightning.dirs.userData, 'usenet-server.json')
     // Saved before there was a backup server.
     await writeFile(
       file,
       JSON.stringify({ host: '127.0.0.1', port: main.port, tls: false, connections: 3 })
     )
-    await plexo.relaunch()
-    expect(await plexo.api.usenetServer()).toMatchObject({ host: '127.0.0.1', connections: 3 })
-    expect((await plexo.api.usenetServer())?.backup).toBeUndefined()
+    await lightning.relaunch()
+    expect(await lightning.api.usenetServer()).toMatchObject({ host: '127.0.0.1', connections: 3 })
+    expect((await lightning.api.usenetServer())?.backup).toBeUndefined()
 
-    const dialog = await openUsenetPage(plexo)
+    const dialog = await openUsenetPage(lightning)
     await dialog.getByRole('button', { name: 'Set up backup server' }).click()
-    const form = plexo.page.getByRole('dialog', { name: 'Backup server' })
+    const form = lightning.page.getByRole('dialog', { name: 'Backup server' })
     await form.getByLabel('Server').fill('127.0.0.1')
     await form.getByRole('switch').click()
     await form.getByLabel('Port').fill(String(backup.port))
@@ -1121,14 +1121,14 @@ test.describe('Backup server settings', () => {
 
     // Saving the news server from its own form keeps the backup.
     await dialog.getByRole('button', { name: 'Change server' }).click()
-    const mainForm = plexo.page.getByRole('dialog', { name: 'Usenet server' })
+    const mainForm = lightning.page.getByRole('dialog', { name: 'Usenet server' })
     await mainForm.getByLabel('Connections').fill('5')
     await mainForm.getByRole('button', { name: 'Save' }).click()
     await expect(mainForm).toBeHidden()
     await dialog.getByRole('button', { name: 'Cancel' }).click()
 
-    await plexo.relaunch()
-    expect(await plexo.api.usenetServer()).toMatchObject({
+    await lightning.relaunch()
+    expect(await lightning.api.usenetServer()).toMatchObject({
       enabled: true,
       port: main.port,
       connections: 5,
@@ -1136,31 +1136,31 @@ test.describe('Backup server settings', () => {
     })
   })
 
-  test('the backup server is removed from the Usenet page', async ({ plexo }) => {
+  test('the backup server is removed from the Usenet page', async ({ lightning }) => {
     const main = await newsServer()
     const backup = await newsServer()
-    await useServer(plexo, main)
-    await useBackup(plexo, backup)
+    await useServer(lightning, main)
+    await useBackup(lightning, backup)
 
-    const dialog = await openUsenetPage(plexo)
+    const dialog = await openUsenetPage(lightning)
     await expect(dialog.getByText(`127.0.0.1:${backup.port}`)).toBeVisible()
     await dialog.getByRole('button', { name: 'Remove', exact: true }).click()
-    await plexo.page
+    await lightning.page
       .getByRole('alertdialog', { name: 'Remove the backup server?' })
       .getByRole('button', { name: 'Remove' })
       .click()
     await expect(dialog.getByText(`127.0.0.1:${backup.port}`)).toBeHidden()
     await expect(dialog.getByRole('button', { name: 'Set up backup server' })).toBeVisible()
-    expect((await plexo.api.usenetServer())?.backup).toBeUndefined()
-    expect(await plexo.api.usenetServer()).toMatchObject({ port: main.port })
+    expect((await lightning.api.usenetServer())?.backup).toBeUndefined()
+    expect(await lightning.api.usenetServer()).toMatchObject({ port: main.port })
   })
 
   test('passwords sealed by a keychain this session can’t open stay saved, for either server', async ({
-    plexo
+    lightning
   }) => {
     const main = await newsServer()
     const backup = await newsServer()
-    const file = join(plexo.dirs.userData, 'usenet-server.json')
+    const file = join(lightning.dirs.userData, 'usenet-server.json')
     const mainPassword = Buffer.from('main, sealed elsewhere').toString('base64')
     const backupPassword = Buffer.from('backup, sealed elsewhere').toString('base64')
     const at = (port: number): object => ({ host: '127.0.0.1', port, tls: false, connections: 2 })
@@ -1172,21 +1172,21 @@ test.describe('Backup server settings', () => {
         backup: { ...at(backup.port), password: backupPassword }
       })
     )
-    await plexo.relaunch()
-    expect(await plexo.api.usenetServer()).toMatchObject({
+    await lightning.relaunch()
+    expect(await lightning.api.usenetServer()).toMatchObject({
       hasPassword: true,
       passwordUnread: true,
       backup: { hasPassword: true, passwordUnread: true }
     })
 
     // Saving either server without a password typed keeps both as they were.
-    const dialog = await openUsenetPage(plexo)
+    const dialog = await openUsenetPage(lightning)
     for (const [button, name] of [
       ['Change backup server', 'Backup server'],
       ['Change server', 'Usenet server']
     ]) {
       await dialog.getByRole('button', { name: button }).click()
-      const form = plexo.page.getByRole('dialog', { name })
+      const form = lightning.page.getByRole('dialog', { name })
       await expect(form.getByText(/keychain can’t open it/)).toBeVisible()
       await form.getByLabel('Connections').fill('3')
       await form.getByRole('button', { name: 'Save' }).click()
@@ -1270,7 +1270,7 @@ const twoGaps = (article: { file: number; number: number }): boolean =>
 
 test.describe('NZB repair and unpacking', () => {
   test('gaps are repaired with the .par2 files, then the archive is unpacked and tidied away', async ({
-    plexo
+    lightning
   }) => {
     test.skip(!PAR2 || !SEVEN_ZIP, 'needs par2 and 7-Zip')
     const files = await posted((run) => {
@@ -1280,22 +1280,22 @@ test.describe('NZB repair and unpacking', () => {
     // The archive first, so the gaps are in it.
     files.sort((a, b) => Number(a.name.endsWith('.par2')) - Number(b.name.endsWith('.par2')))
     const server = await newsServer({ files, missing: twoGaps })
-    await useServer(plexo, server)
+    await useServer(lightning, server)
 
-    await plexo.start(await nzbOnDisk(server), treeSha(CONTENT))
-    const done = await plexo.waitForNzbStatus('completed', 30_000)
+    await lightning.start(await nzbOnDisk(server), treeSha(CONTENT))
+    const done = await lightning.waitForNzbStatus('completed', 30_000)
     expect(done.nzbFiles[0].missing).toBe(2)
     expect(done.postProcess).toMatchObject({ repaired: true, unpacked: true })
     expect(done.postProcess?.unpackedFiles?.sort()).toEqual(['info.txt', 'movie.mkv'])
 
-    await plexo.page.getByText('Test.Release', { exact: true }).first().click()
+    await lightning.page.getByText('Test.Release', { exact: true }).first().click()
     await expect(
-      plexo.page.getByText('2 missing articles repaired with the .par2 files, then unpacked.')
+      lightning.page.getByText('2 missing articles repaired with the .par2 files, then unpacked.')
     ).toBeVisible()
   })
 
   test('more gaps than the .par2 files can repair fail the download, saying so', async ({
-    plexo
+    lightning
   }) => {
     test.skip(!PAR2, 'needs par2')
     const files = [
@@ -1305,16 +1305,16 @@ test.describe('NZB repair and unpacking', () => {
       ))
     ]
     const server = await newsServer({ files, missing: twoGaps })
-    await useServer(plexo, server)
+    await useServer(lightning, server)
 
-    await plexo.start(await nzbOnDisk(server), server.expectedSha())
-    const failed = await plexo.waitForNzbStatus('error', 30_000)
+    await lightning.start(await nzbOnDisk(server), server.expectedSha())
+    const failed = await lightning.waitForNzbStatus('error', 30_000)
     expect(failed.error).toBe(
       '2 articles weren’t on the news server, more than the download’s .par2 files can repair.'
     )
   })
 
-  test('a 7-Zip archive in volumes is unpacked, its volumes tidied away', async ({ plexo }) => {
+  test('a 7-Zip archive in volumes is unpacked, its volumes tidied away', async ({ lightning }) => {
     test.skip(!SEVEN_ZIP, 'needs 7-Zip')
     const files = await posted((run) =>
       run(SEVEN_ZIP!, ['a', '-mx0', '-v60k', 'Test.Release.7z', 'movie.mkv', 'info.txt'])
@@ -1325,15 +1325,15 @@ test.describe('NZB repair and unpacking', () => {
       'Test.Release.7z.003'
     ])
     const server = await newsServer({ files })
-    await useServer(plexo, server)
+    await useServer(lightning, server)
 
-    await plexo.start(await nzbOnDisk(server), treeSha(CONTENT))
-    const done = await plexo.waitForNzbStatus('completed', 30_000)
+    await lightning.start(await nzbOnDisk(server), treeSha(CONTENT))
+    const done = await lightning.waitForNzbStatus('completed', 30_000)
     expect(done.postProcess).toMatchObject({ unpacked: true })
   })
 
   test('what an archive holds goes in beside what was posted, overwriting none of it', async ({
-    plexo
+    lightning
   }) => {
     test.skip(!SEVEN_ZIP, 'needs 7-Zip')
     const posts = [{ path: 'info.txt', data: seededBytes(KB, 53) }]
@@ -1344,31 +1344,31 @@ test.describe('NZB repair and unpacking', () => {
       { name: 'info.txt', data: posts[0].data }
     ]
     const server = await newsServer({ files })
-    await useServer(plexo, server)
+    await useServer(lightning, server)
 
     const unpacked = [CONTENT[0], { path: 'info (2).txt', data: CONTENT[1].data }]
-    await plexo.start(await nzbOnDisk(server), treeSha([...posts, ...unpacked]))
-    const done = await plexo.waitForNzbStatus('completed', 30_000)
+    await lightning.start(await nzbOnDisk(server), treeSha([...posts, ...unpacked]))
+    const done = await lightning.waitForNzbStatus('completed', 30_000)
     expect(done.postProcess?.unpackedFiles?.sort()).toEqual(['info (2).txt', 'movie.mkv'])
   })
 
-  test('a password-protected archive is left as posted, saying so', async ({ plexo }) => {
+  test('a password-protected archive is left as posted, saying so', async ({ lightning }) => {
     test.skip(!SEVEN_ZIP, 'needs 7-Zip')
     const files = await posted((run) =>
       run(SEVEN_ZIP!, ['a', '-psecret', 'Test.Release.7z', 'movie.mkv', 'info.txt'])
     )
     const server = await newsServer({ files })
-    await useServer(plexo, server)
+    await useServer(lightning, server)
 
     // 7-Zip writes what it can before it finds the password wrong: that goes again.
-    await plexo.start(await nzbOnDisk(server), server.expectedSha())
-    const done = await plexo.waitForNzbStatus('completed', 30_000)
+    await lightning.start(await nzbOnDisk(server), server.expectedSha())
+    const done = await lightning.waitForNzbStatus('completed', 30_000)
     expect(done.postProcess?.unpacked).toBeUndefined()
     expect(done.postProcess?.note).toMatch(/Test\.Release\.7z is password-protected/)
   })
 
   test('an archive can’t write through a link another one left: neither is unpacked', async ({
-    plexo
+    lightning
   }) => {
     test.skip(!SEVEN_ZIP, 'needs 7-Zip')
     test.skip(process.platform === 'win32', 'links need more rights on Windows')
@@ -1388,12 +1388,12 @@ test.describe('NZB repair and unpacking', () => {
       }
     ]
     const server = await newsServer({ files })
-    await useServer(plexo, server)
+    await useServer(lightning, server)
 
-    await plexo.start(await nzbOnDisk(server), server.expectedSha())
-    const done = await plexo.waitForNzbStatus('completed', 30_000)
+    await lightning.start(await nzbOnDisk(server), server.expectedSha())
+    const done = await lightning.waitForNzbStatus('completed', 30_000)
     expect(done.postProcess?.unpacked).toBeUndefined()
-    expect(done.postProcess?.note).toMatch(/Plexo couldn’t unpack A\.zip/)
+    expect(done.postProcess?.note).toMatch(/Lightning couldn’t unpack A\.zip/)
     expect(await readdir(outside)).toEqual(['notes.txt'])
     expect(await readFile(join(outside, 'notes.txt'), 'utf8')).toBe('mine')
   })
@@ -1428,7 +1428,7 @@ async function parityFor(files: NewsFile[]): Promise<NewsFile[]> {
 
 test.describe('NZB repair and unpacking, RAR', () => {
   test('a RAR archive in volumes is unpacked from its first, its volumes tidied away', async ({
-    plexo
+    lightning
   }) => {
     test.skip(!OPENS_RAR, 'needs 7-Zip or unrar')
     const files = await archives(
@@ -1437,16 +1437,16 @@ test.describe('NZB repair and unpacking, RAR', () => {
       'Multi.Release.part3.rar'
     )
     const server = await newsServer({ files })
-    await useServer(plexo, server)
+    await useServer(lightning, server)
 
-    await plexo.start(await nzbOnDisk(server), treeSha(RAR_CONTENT))
-    const done = await plexo.waitForNzbStatus('completed', 30_000)
+    await lightning.start(await nzbOnDisk(server), treeSha(RAR_CONTENT))
+    const done = await lightning.waitForNzbStatus('completed', 30_000)
     expect(done.postProcess).toMatchObject({ unpacked: true })
     expect(done.postProcess?.unpackedFiles?.sort()).toEqual(['info.txt', 'movie.mkv'])
   })
 
   test('old-style volumes (.rar, .r00, .r01) with a gap are repaired, then unpacked', async ({
-    plexo
+    lightning
   }) => {
     test.skip(!PAR2 || !OPENS_RAR, 'needs par2, and 7-Zip or unrar')
     const volumes = await archives('Old.Release.rar', 'Old.Release.r00', 'Old.Release.r01')
@@ -1456,16 +1456,16 @@ test.describe('NZB repair and unpacking, RAR', () => {
       // In the middle volume.
       missing: (article) => article.file === 1 && article.number === 2
     })
-    await useServer(plexo, server)
+    await useServer(lightning, server)
 
-    await plexo.start(await nzbOnDisk(server), treeSha(RAR_CONTENT))
-    const done = await plexo.waitForNzbStatus('completed', 30_000)
+    await lightning.start(await nzbOnDisk(server), treeSha(RAR_CONTENT))
+    const done = await lightning.waitForNzbStatus('completed', 30_000)
     expect(done.nzbFiles.find((file) => file.name === 'Old.Release.r00')?.missing).toBe(1)
     expect(done.postProcess).toMatchObject({ repaired: true, unpacked: true })
 
-    await plexo.page.getByText('Test.Release', { exact: true }).first().click()
+    await lightning.page.getByText('Test.Release', { exact: true }).first().click()
     await expect(
-      plexo.page.getByText('1 missing article repaired with the .par2 files, then unpacked.')
+      lightning.page.getByText('1 missing article repaired with the .par2 files, then unpacked.')
     ).toBeVisible()
   })
 
@@ -1474,31 +1474,31 @@ test.describe('NZB repair and unpacking, RAR', () => {
     ['Hidden.rar', 'its file names too']
   ]) {
     test(`a RAR archive with a password on ${what} is left as posted, saying so`, async ({
-      plexo
+      lightning
     }) => {
       test.skip(!OPENS_RAR, 'needs 7-Zip or unrar')
       const server = await newsServer({ files: await archives(name) })
-      await useServer(plexo, server)
+      await useServer(lightning, server)
 
-      await plexo.start(await nzbOnDisk(server), server.expectedSha())
-      const done = await plexo.waitForNzbStatus('completed', 30_000)
+      await lightning.start(await nzbOnDisk(server), server.expectedSha())
+      const done = await lightning.waitForNzbStatus('completed', 30_000)
       expect(done.postProcess?.unpacked).toBeUndefined()
       expect(done.postProcess?.note).toBe(
-        `${name} is password-protected, which Plexo can’t unpack yet.`
+        `${name} is password-protected, which Lightning can’t unpack yet.`
       )
       expect((await readdir(done.destinationPath)).sort()).toEqual([name])
 
-      await plexo.page.getByText('Test.Release', { exact: true }).first().click()
-      await expect(plexo.page.getByText(/is password-protected, which Plexo can’t/)).toBeVisible()
+      await lightning.page.getByText('Test.Release', { exact: true }).first().click()
+      await expect(lightning.page.getByText(/is password-protected, which Lightning can’t/)).toBeVisible()
     })
   }
 })
 
 test.describe('NZB repair and unpacking without the tools', () => {
   // Nowhere to find them: they may be installed outside PATH elsewhere (see findTool).
-  test.use({ appEnv: { PATH: join(tmpdir(), 'plexo-no-tools') } })
+  test.use({ appEnv: { PATH: join(tmpdir(), 'lightning-no-tools') } })
 
-  test('completes, saying which tool to install', async ({ plexo }) => {
+  test('completes, saying which tool to install', async ({ lightning }) => {
     test.skip(process.platform !== 'linux', 'looks outside PATH on Windows and macOS')
     const server = await newsServer({
       files: [
@@ -1507,14 +1507,14 @@ test.describe('NZB repair and unpacking without the tools', () => {
       ],
       missing: (article) => article.file === 0 && article.number === 1
     })
-    await useServer(plexo, server)
+    await useServer(lightning, server)
 
-    await plexo.start(await nzbOnDisk(server), server.expectedSha())
-    const done = await plexo.waitForNzbStatus('completed', 30_000)
+    await lightning.start(await nzbOnDisk(server), server.expectedSha())
+    const done = await lightning.waitForNzbStatus('completed', 30_000)
     expect(done.postProcess?.note).toMatch(/Install par2/)
-    await plexo.page.getByText('Test.Release', { exact: true }).first().click()
+    await lightning.page.getByText('Test.Release', { exact: true }).first().click()
     await expect(
-      plexo.page.getByText(/Install par2 \(par2cmdline\) and Plexo repairs downloads like this/)
+      lightning.page.getByText(/Install par2 \(par2cmdline\) and Lightning repairs downloads like this/)
     ).toBeVisible()
   })
 })
@@ -1531,141 +1531,141 @@ function alive(pid: number): boolean {
 
 test.describe('NZB unpacking, cancelled', () => {
   // A 7-Zip that prints how far it got, then waits to be killed (e2e/tools/slow/7z).
-  const pidFile = join(tmpdir(), `plexo-slow-7z-${process.pid}.pid`)
+  const pidFile = join(tmpdir(), `lightning-slow-7z-${process.pid}.pid`)
   test.use({
-    appEnv: { PATH: join(PROJECT_ROOT, 'e2e', 'tools', 'slow'), PLEXO_E2E_SLOW_TOOL_PID: pidFile }
+    appEnv: { PATH: join(PROJECT_ROOT, 'e2e', 'tools', 'slow'), LIGHTNING_E2E_SLOW_TOOL_PID: pidFile }
   })
 
-  test('shows the stage, and cancelling kills the tool', async ({ plexo }) => {
+  test('shows the stage, and cancelling kills the tool', async ({ lightning }) => {
     test.skip(process.platform === 'win32', 'the stand-in is a shell script')
     const server = await newsServer({
       files: [{ name: 'Test.Release.7z', data: seededBytes(40 * KB, 71) }]
     })
-    await useServer(plexo, server)
+    await useServer(lightning, server)
 
-    const id = await plexo.start(await nzbOnDisk(server), server.expectedSha())
-    await plexo.waitUntil(
+    const id = await lightning.start(await nzbOnDisk(server), server.expectedSha())
+    await lightning.waitUntil(
       (state) => state.kind === 'nzb' && state.postProcess?.percent === 12,
       30_000
     )
-    await plexo.page.getByText('Test.Release', { exact: true }).first().click()
-    await expect(plexo.page.getByText('Unpacking… 12%')).toBeVisible()
+    await lightning.page.getByText('Test.Release', { exact: true }).first().click()
+    await expect(lightning.page.getByText('Unpacking… 12%')).toBeVisible()
     const pid = Number(await readFile(pidFile, 'utf8'))
     expect(alive(pid)).toBe(true)
 
-    await plexo.api.cancelDownload(id)
-    await plexo.waitForNzbStatus('cancelled', 10_000)
+    await lightning.api.cancelDownload(id)
+    await lightning.waitForNzbStatus('cancelled', 10_000)
     await expect.poll(() => alive(pid)).toBe(false)
     await rm(pidFile, { force: true })
   })
 })
 
 test.describe('NZB unpacking, stopped by a quit', () => {
-  const pidFile = join(tmpdir(), `plexo-slow-7z-quit-${process.pid}.pid`)
+  const pidFile = join(tmpdir(), `lightning-slow-7z-quit-${process.pid}.pid`)
   test.use({
-    appEnv: { PATH: join(PROJECT_ROOT, 'e2e', 'tools', 'slow'), PLEXO_E2E_SLOW_TOOL_PID: pidFile }
+    appEnv: { PATH: join(PROJECT_ROOT, 'e2e', 'tools', 'slow'), LIGHTNING_E2E_SLOW_TOOL_PID: pidFile }
   })
 
-  test('the tool goes with Plexo, and the download unpacks on Resume', async ({ plexo }) => {
+  test('the tool goes with Lightning, and the download unpacks on Resume', async ({ lightning }) => {
     test.skip(process.platform === 'win32' || !SEVEN_ZIP, 'needs 7-Zip and a shell')
     const files = await posted((run) =>
       run(SEVEN_ZIP!, ['a', '-mx0', 'Test.Release.7z', 'movie.mkv', 'info.txt'])
     )
     const server = await newsServer({ files })
-    await useServer(plexo, server)
+    await useServer(lightning, server)
 
-    const id = await plexo.start(await nzbOnDisk(server), treeSha(CONTENT))
-    await plexo.waitUntil(
+    const id = await lightning.start(await nzbOnDisk(server), treeSha(CONTENT))
+    await lightning.waitUntil(
       (state) => state.kind === 'nzb' && state.postProcess?.percent === 12,
       30_000
     )
     const pid = Number(await readFile(pidFile, 'utf8'))
-    await plexo.quit()
+    await lightning.quit()
     expect(alive(pid)).toBe(false)
     await rm(pidFile, { force: true })
 
     // Not done, so not completed: it waits for Resume, with the real 7-Zip this time.
-    await plexo.relaunch({ PATH: process.env.PATH ?? '' })
-    const paused = await plexo.waitForNzbStatus('paused')
+    await lightning.relaunch({ PATH: process.env.PATH ?? '' })
+    const paused = await lightning.waitForNzbStatus('paused')
     expect(paused.postProcess?.stage).toBe('unpacking')
-    await plexo.api.resumeDownload(id)
-    const done = await plexo.waitForNzbStatus('completed', 30_000)
+    await lightning.api.resumeDownload(id)
+    const done = await lightning.waitForNzbStatus('completed', 30_000)
     expect(done.postProcess).toMatchObject({ unpacked: true })
   })
 
-  test('stopped once unpacked, it only deletes the archives on Resume', async ({ plexo }) => {
+  test('stopped once unpacked, it only deletes the archives on Resume', async ({ lightning }) => {
     test.skip(process.platform === 'win32', 'the stand-in is a shell script')
     const server = await newsServer({
       files: [{ name: 'Test.Release.7z', data: seededBytes(40 * KB, 72) }]
     })
-    await useServer(plexo, server)
+    await useServer(lightning, server)
 
-    const id = await plexo.start(await nzbOnDisk(server), treeSha([CONTENT[0]]))
-    const unpacking = await plexo.waitUntil(
+    const id = await lightning.start(await nzbOnDisk(server), treeSha([CONTENT[0]]))
+    const unpacking = await lightning.waitUntil(
       (state) => state.kind === 'nzb' && state.postProcess?.percent === 12,
       30_000
     )
-    await plexo.quit()
+    await lightning.quit()
     await rm(pidFile, { force: true })
     // As a quit right after the last move leaves it: unpacked and saved, the archive still there.
     const folder = unpacking.destinationPath
     for (const name of await readdir(folder)) {
-      if (name.startsWith('.plexo-unpack-')) await rm(join(folder, name), { recursive: true })
+      if (name.startsWith('.lightning-unpack-')) await rm(join(folder, name), { recursive: true })
     }
     await writeFile(join(folder, 'movie.mkv'), CONTENT[0].data)
-    const manifestPath = join(plexo.dirs.userData, 'downloads', id, 'manifest.json')
+    const manifestPath = join(lightning.dirs.userData, 'downloads', id, 'manifest.json')
     const manifest = JSON.parse(await readFile(manifestPath, 'utf-8'))
     Object.assign(manifest.state.postProcess, { unpacked: true, unpackedNames: ['movie.mkv'] })
     await writeFile(manifestPath, JSON.stringify(manifest))
 
-    await plexo.relaunch()
-    await plexo.waitForNzbStatus('paused')
-    await plexo.api.resumeDownload(id)
-    const done = await plexo.waitForNzbStatus('completed', 30_000)
+    await lightning.relaunch()
+    await lightning.waitForNzbStatus('paused')
+    await lightning.api.resumeDownload(id)
+    const done = await lightning.waitForNzbStatus('completed', 30_000)
     expect(done.postProcess?.unpacked).toBe(true)
     expect(await readdir(folder)).toEqual(['movie.mkv'])
   })
 
-  test('an unpack cut short by a quit isn’t resumed while Usenet is off', async ({ plexo }) => {
+  test('an unpack cut short by a quit isn’t resumed while Usenet is off', async ({ lightning }) => {
     test.skip(process.platform === 'win32' || !SEVEN_ZIP, 'needs 7-Zip and a shell')
     const files = await posted((run) =>
       run(SEVEN_ZIP!, ['a', '-mx0', 'Test.Release.7z', 'movie.mkv', 'info.txt'])
     )
     const server = await newsServer({ files })
-    await useServer(plexo, server)
+    await useServer(lightning, server)
 
-    const id = await plexo.start(await nzbOnDisk(server), treeSha(CONTENT))
-    await plexo.waitUntil(
+    const id = await lightning.start(await nzbOnDisk(server), treeSha(CONTENT))
+    await lightning.waitUntil(
       (state) => state.kind === 'nzb' && state.postProcess?.percent === 12,
       30_000
     )
-    await plexo.quit()
+    await lightning.quit()
     await rm(pidFile, { force: true })
-    await plexo.relaunch({ PATH: process.env.PATH ?? '' })
-    await plexo.waitForNzbStatus('paused')
-    await useServer(plexo, server, { enabled: false })
+    await lightning.relaunch({ PATH: process.env.PATH ?? '' })
+    await lightning.waitForNzbStatus('paused')
+    await useServer(lightning, server, { enabled: false })
 
-    await plexo.api.resumeDownload(id)
-    const failed = await plexo.waitForNzbStatus('error', 10_000)
+    await lightning.api.resumeDownload(id)
+    const failed = await lightning.waitForNzbStatus('error', 10_000)
     expect(failed.error).toMatch(/Usenet downloads are off/)
     expect(failed.resumable).toBe(true)
     expect(failed.postProcess).toMatchObject({ stage: 'unpacking' })
     expect(failed.postProcess?.unpacked).toBeFalsy()
 
     // Back on, it unpacks.
-    await useServer(plexo, server, { enabled: true })
-    await plexo.api.resumeDownload(id)
-    const done = await plexo.waitForNzbStatus('completed', 30_000)
+    await useServer(lightning, server, { enabled: true })
+    await lightning.api.resumeDownload(id)
+    const done = await lightning.waitForNzbStatus('completed', 30_000)
     expect(done.postProcess).toMatchObject({ unpacked: true })
   })
 
   /** Leaves `id` as a crash in the middle of unpacking would: its stage saved, a staging folder
    * with half a file in it, and one file already moved into the download's folder. */
-  async function crashedWhileUnpacking(plexo: PlexoApp, id: string, folder: string): Promise<void> {
-    await mkdir(join(folder, '.plexo-unpack-crash'))
-    await writeFile(join(folder, '.plexo-unpack-crash', 'info.txt'), 'half')
+  async function crashedWhileUnpacking(lightning: LightningApp, id: string, folder: string): Promise<void> {
+    await mkdir(join(folder, '.lightning-unpack-crash'))
+    await writeFile(join(folder, '.lightning-unpack-crash', 'info.txt'), 'half')
     await writeFile(join(folder, 'movie.mkv'), 'moved before the crash')
-    const manifestPath = join(plexo.dirs.userData, 'downloads', id, 'manifest.json')
+    const manifestPath = join(lightning.dirs.userData, 'downloads', id, 'manifest.json')
     const manifest = JSON.parse(await readFile(manifestPath, 'utf-8'))
     expect(manifest.state.postProcess.stage).toBe('unpacking')
     manifest.state.postProcess.unpackedNames = ['movie.mkv']
@@ -1673,52 +1673,52 @@ test.describe('NZB unpacking, stopped by a quit', () => {
   }
 
   test('after a crash mid-unpack, Resume clears what it left and unpacks again', async ({
-    plexo
+    lightning
   }) => {
     test.skip(process.platform === 'win32' || !SEVEN_ZIP, 'needs 7-Zip and a shell')
     const files = await posted((run) =>
       run(SEVEN_ZIP!, ['a', '-mx0', 'Test.Release.7z', 'movie.mkv', 'info.txt'])
     )
     const server = await newsServer({ files })
-    await useServer(plexo, server)
+    await useServer(lightning, server)
 
-    const id = await plexo.start(await nzbOnDisk(server), treeSha(CONTENT))
-    const unpacking = await plexo.waitUntil(
+    const id = await lightning.start(await nzbOnDisk(server), treeSha(CONTENT))
+    const unpacking = await lightning.waitUntil(
       (state) => state.kind === 'nzb' && state.postProcess?.percent === 12,
       30_000
     )
-    await plexo.quit()
+    await lightning.quit()
     await rm(pidFile, { force: true })
-    await crashedWhileUnpacking(plexo, id, unpacking.destinationPath)
+    await crashedWhileUnpacking(lightning, id, unpacking.destinationPath)
 
-    await plexo.relaunch({ PATH: process.env.PATH ?? '' })
-    await plexo.waitForNzbStatus('paused')
-    await plexo.api.resumeDownload(id)
-    const done = await plexo.waitForNzbStatus('completed', 30_000)
+    await lightning.relaunch({ PATH: process.env.PATH ?? '' })
+    await lightning.waitForNzbStatus('paused')
+    await lightning.api.resumeDownload(id)
+    const done = await lightning.waitForNzbStatus('completed', 30_000)
     expect(done.postProcess?.unpackedFiles?.sort()).toEqual(['info.txt', 'movie.mkv'])
     // The tree check: no staging folder, no "movie (2).mkv", the real movie.mkv.
   })
 
-  test('cancelled after a crash mid-unpack, nothing of the download is left', async ({ plexo }) => {
+  test('cancelled after a crash mid-unpack, nothing of the download is left', async ({ lightning }) => {
     test.skip(process.platform === 'win32', 'the stand-in is a shell script')
     const server = await newsServer({
       files: [{ name: 'Test.Release.7z', data: seededBytes(40 * KB, 73) }]
     })
-    await useServer(plexo, server)
+    await useServer(lightning, server)
 
-    const id = await plexo.start(await nzbOnDisk(server), server.expectedSha())
-    const unpacking = await plexo.waitUntil(
+    const id = await lightning.start(await nzbOnDisk(server), server.expectedSha())
+    const unpacking = await lightning.waitUntil(
       (state) => state.kind === 'nzb' && state.postProcess?.percent === 12,
       30_000
     )
-    await plexo.quit()
+    await lightning.quit()
     await rm(pidFile, { force: true })
-    await crashedWhileUnpacking(plexo, id, unpacking.destinationPath)
+    await crashedWhileUnpacking(lightning, id, unpacking.destinationPath)
 
-    await plexo.relaunch()
-    await plexo.waitForNzbStatus('paused')
-    await plexo.api.cancelDownload(id)
-    await plexo.waitForNzbStatus('cancelled', 10_000)
+    await lightning.relaunch()
+    await lightning.waitForNzbStatus('paused')
+    await lightning.api.cancelDownload(id)
+    await lightning.waitForNzbStatus('cancelled', 10_000)
     await expect(readdir(unpacking.destinationPath)).rejects.toThrow(/ENOENT/)
   })
 })

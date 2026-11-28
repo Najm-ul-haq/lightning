@@ -1,4 +1,4 @@
-package com.plexo.phone
+package com.lightning.phone
 
 import java.security.MessageDigest
 import java.security.cert.X509Certificate

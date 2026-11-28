@@ -382,8 +382,8 @@ test.describe('Stage 2: Realistic Multi-Network Transfers & Verification', () =>
     })
 
     // Setup destination staging file
-    const tmpDir = await mkdtemp(join(tmpdir(), 'plexo-stage2-'))
-    const stagingPath = join(tmpDir, 'download.bin.plexo')
+    const tmpDir = await mkdtemp(join(tmpdir(), 'lightning-stage2-'))
+    const stagingPath = join(tmpDir, 'download.bin.lightning')
     const handle = await open(stagingPath, 'w')
     await handle.close()
 
@@ -528,8 +528,8 @@ test.describe('Stage 2: Realistic Multi-Network Transfers & Verification', () =>
       chunkDelayMs: 40
     })
 
-    const tmpDir = await mkdtemp(join(tmpdir(), 'plexo-stage2-ws-'))
-    const stagingPath = join(tmpDir, 'download.bin.plexo')
+    const tmpDir = await mkdtemp(join(tmpdir(), 'lightning-stage2-ws-'))
+    const stagingPath = join(tmpDir, 'download.bin.lightning')
     const handle = await open(stagingPath, 'w')
     await handle.close()
 
@@ -661,8 +661,8 @@ test.describe('Stage 2: Realistic Multi-Network Transfers & Verification', () =>
       cutAfterBytes: 16 * 1024
     })
 
-    const tmpDir = await mkdtemp(join(tmpdir(), 'plexo-stage2-dc-'))
-    const stagingPath = join(tmpDir, 'download.bin.plexo')
+    const tmpDir = await mkdtemp(join(tmpdir(), 'lightning-stage2-dc-'))
+    const stagingPath = join(tmpDir, 'download.bin.lightning')
     const handle = await open(stagingPath, 'w')
     await handle.close()
 
@@ -790,8 +790,8 @@ test.describe('Stage 2: Realistic Multi-Network Transfers & Verification', () =>
     await new Promise((r) => setTimeout(r, 100))
     client.setAutoDownload({ chunkSize: 16 * 1024 })
 
-    const tmpDir = await mkdtemp(join(tmpdir(), 'plexo-stage2-cap-'))
-    const stagingPath = join(tmpDir, 'download.bin.plexo')
+    const tmpDir = await mkdtemp(join(tmpdir(), 'lightning-stage2-cap-'))
+    const stagingPath = join(tmpDir, 'download.bin.lightning')
     const handle = await open(stagingPath, 'w')
     await handle.close()
 
@@ -931,8 +931,8 @@ test.describe('Stage 2: Realistic Multi-Network Transfers & Verification', () =>
     expect(eligibility.reason).toContain('HTTP Range')
 
     // Start download without phone
-    const tmpDir = await mkdtemp(join(tmpdir(), 'plexo-stage2-norange-'))
-    const stagingPath = join(tmpDir, 'download.bin.plexo')
+    const tmpDir = await mkdtemp(join(tmpdir(), 'lightning-stage2-norange-'))
+    const stagingPath = join(tmpDir, 'download.bin.lightning')
     const handle = await open(stagingPath, 'w')
     await handle.close()
 

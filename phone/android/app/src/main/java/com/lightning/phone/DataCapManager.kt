@@ -1,4 +1,4 @@
-package com.plexo.phone
+package com.lightning.phone
 
 import android.content.SharedPreferences
 import android.os.Handler

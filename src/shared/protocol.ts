@@ -64,15 +64,39 @@ export interface AuthSuccessMessage {
   deviceSecret?: string
 }
 
+export type PhoneTransportKind = 'cellular' | 'wifi' | 'ethernet'
+
+export interface PhoneTransportStatus {
+  transport: PhoneTransportKind
+  available: boolean
+  validated: boolean
+  metered: boolean
+  roaming?: boolean
+  publicIp?: string | null
+  reason?: string | null
+}
+
 /**
  * Capabilities reported by the phone.
  * Cellular status and public IP comparison are critical to proving true mobile data routing.
+ * `transports` carries per-transport status (cellular, wifi, ethernet) when supported.
  */
 export interface CapabilitiesMessage {
   type: 'capabilities'
   cellularAvailable: boolean
   publicIpCellular?: string | null
   publicIpWifi?: string | null
+  cellularReason?: string | null
+  transports?: PhoneTransportStatus[]
+}
+
+/**
+ * Authoritative cellular verification result sent from desktop to phone.
+ */
+export interface VerificationResultMessage {
+  type: 'verification_result'
+  verified: boolean
+  reason?: string | null
 }
 
 /**
@@ -84,6 +108,8 @@ export interface JobMessage {
   url: string
   rangeStart: number
   rangeEnd: number | null
+  /** Target Android transport (`'cellular'` default if omitted for backward compatibility). */
+  transport?: PhoneTransportKind
 }
 
 /**
@@ -129,6 +155,15 @@ export interface CancelMessage {
 }
 
 /**
+ * Completion notification sent by the phone when a job stream finishes.
+ */
+export interface CompleteMessage {
+  type: 'complete'
+  jobId: string
+  bytesDownloaded?: number
+}
+
+/**
  * Heartbeat ping message.
  */
 export interface PingMessage {
@@ -145,6 +180,105 @@ export interface PongMessage {
 }
 
 /**
+ * Request phone to open an outbound TCP connection over cellular.
+ */
+export interface TcpOpenMessage {
+  type: 'tcp_open'
+  connId: string
+  host: string
+  port: number
+  transport?: PhoneTransportKind
+}
+
+/**
+ * Confirmation from phone that outbound cellular TCP connection is established.
+ */
+export interface TcpOpenedMessage {
+  type: 'tcp_opened'
+  connId: string
+  remoteAddress?: string
+  remotePort?: number
+}
+
+/**
+ * Notification from either side to close/reset a tunneled TCP connection.
+ */
+export interface TcpCloseMessage {
+  type: 'tcp_close'
+  connId: string
+  reason?: string
+}
+
+/**
+ * Binary frame header for tunneled TCP stream bytes.
+ */
+export interface TcpDataFrameHeader {
+  type: 'tcp_data'
+  connId: string
+  length: number
+}
+
+/**
+ * Request phone to bind an outbound UDP socket on cellular.
+ */
+export interface UdpOpenMessage {
+  type: 'udp_open'
+  sockId: string
+  transport?: PhoneTransportKind
+}
+
+/**
+ * Confirmation from phone that cellular UDP socket is bound.
+ */
+export interface UdpOpenedMessage {
+  type: 'udp_opened'
+  sockId: string
+  port: number
+  address?: string
+}
+
+/**
+ * Notification from either side to close a tunneled UDP socket.
+ */
+export interface UdpCloseMessage {
+  type: 'udp_close'
+  sockId: string
+}
+
+/**
+ * Binary frame header for a tunneled UDP datagram.
+ */
+export interface UdpDataFrameHeader {
+  type: 'udp_data'
+  sockId: string
+  host: string
+  port: number
+  length: number
+}
+
+/**
+ * Request phone to resolve a hostname over cellular DNS.
+ */
+export interface DnsLookupMessage {
+  type: 'dns_lookup'
+  reqId: string
+  host: string
+  transport?: PhoneTransportKind
+}
+
+/**
+ * DNS resolution result from phone cellular network.
+ */
+export interface DnsResultMessage {
+  type: 'dns_result'
+  reqId: string
+  address?: string
+  error?: string
+}
+
+export type BinaryFrameHeader = DataFrameHeader | TcpDataFrameHeader | UdpDataFrameHeader
+
+/**
  * Discriminated union of all supported protocol messages.
  */
 export type ProtocolMessage =
@@ -153,13 +287,25 @@ export type ProtocolMessage =
   | AuthResponseMessage
   | AuthSuccessMessage
   | CapabilitiesMessage
+  | VerificationResultMessage
   | JobMessage
   | DataFrameHeader
   | ProgressMessage
+  | CompleteMessage
   | ErrorMessage
   | CancelMessage
   | PingMessage
   | PongMessage
+  | TcpOpenMessage
+  | TcpOpenedMessage
+  | TcpCloseMessage
+  | TcpDataFrameHeader
+  | UdpOpenMessage
+  | UdpOpenedMessage
+  | UdpCloseMessage
+  | UdpDataFrameHeader
+  | DnsLookupMessage
+  | DnsResultMessage
 
 export type MessageType = ProtocolMessage['type']
 
@@ -172,13 +318,25 @@ const VALID_MESSAGE_TYPES = new Set<string>([
   'auth_response',
   'auth_success',
   'capabilities',
+  'verification_result',
   'job',
   'data_header',
   'progress',
+  'complete',
   'error',
   'cancel',
   'ping',
-  'pong'
+  'pong',
+  'tcp_open',
+  'tcp_opened',
+  'tcp_close',
+  'tcp_data',
+  'udp_open',
+  'udp_opened',
+  'udp_close',
+  'udp_data',
+  'dns_lookup',
+  'dns_result'
 ])
 
 function isRecord(val: unknown): val is Record<string, unknown> {
@@ -191,6 +349,12 @@ function isNonEmptyString(val: unknown, maxLen = 256): val is string {
 
 function isSafeInteger(val: unknown, min = 0, max = Number.MAX_SAFE_INTEGER): val is number {
   return typeof val === 'number' && Number.isSafeInteger(val) && val >= min && val <= max
+}
+
+const VALID_TRANSPORTS = new Set<string>(['cellular', 'wifi', 'ethernet'])
+
+function isValidTransport(val: unknown): val is PhoneTransportKind {
+  return typeof val === 'string' && VALID_TRANSPORTS.has(val)
 }
 
 /**
@@ -296,13 +460,87 @@ export function validateMessage(raw: unknown): ValidationResult {
       if (publicIpWifi !== undefined && publicIpWifi !== null && typeof publicIpWifi !== 'string') {
         return { valid: false, error: 'Invalid publicIpWifi in capabilities' }
       }
+      const cellularReason = raw['cellularReason']
+      if (
+        cellularReason !== undefined &&
+        cellularReason !== null &&
+        typeof cellularReason !== 'string'
+      ) {
+        return { valid: false, error: 'Invalid cellularReason in capabilities' }
+      }
+      const rawTransports = raw['transports']
+      let transports: PhoneTransportStatus[] | undefined
+      if (rawTransports !== undefined) {
+        if (!Array.isArray(rawTransports)) {
+          return { valid: false, error: 'Invalid transports array in capabilities' }
+        }
+        transports = []
+        for (const entry of rawTransports) {
+          if (!isRecord(entry) || !isValidTransport(entry['transport'])) {
+            return { valid: false, error: 'Invalid transport entry in capabilities' }
+          }
+          if (
+            typeof entry['available'] !== 'boolean' ||
+            typeof entry['validated'] !== 'boolean' ||
+            typeof entry['metered'] !== 'boolean'
+          ) {
+            return { valid: false, error: 'Transport entry requires available, validated, metered booleans' }
+          }
+          if (entry['roaming'] !== undefined && typeof entry['roaming'] !== 'boolean') {
+            return { valid: false, error: 'Invalid roaming flag in transport entry' }
+          }
+          if (
+            entry['publicIp'] !== undefined &&
+            entry['publicIp'] !== null &&
+            typeof entry['publicIp'] !== 'string'
+          ) {
+            return { valid: false, error: 'Invalid publicIp in transport entry' }
+          }
+          if (
+            entry['reason'] !== undefined &&
+            entry['reason'] !== null &&
+            typeof entry['reason'] !== 'string'
+          ) {
+            return { valid: false, error: 'Invalid reason in transport entry' }
+          }
+          transports.push({
+            transport: entry['transport'],
+            available: entry['available'],
+            validated: entry['validated'],
+            metered: entry['metered'],
+            roaming: entry['roaming'] as boolean | undefined,
+            publicIp: entry['publicIp'] as string | null | undefined,
+            reason: entry['reason'] as string | null | undefined
+          })
+        }
+      }
       return {
         valid: true,
         message: {
           type: 'capabilities',
           cellularAvailable: raw['cellularAvailable'],
           publicIpCellular: publicIpCellular as string | null | undefined,
-          publicIpWifi: publicIpWifi as string | null | undefined
+          publicIpWifi: publicIpWifi as string | null | undefined,
+          cellularReason: cellularReason as string | null | undefined,
+          ...(transports !== undefined ? { transports } : {})
+        }
+      }
+    }
+
+    case 'verification_result': {
+      if (typeof raw['verified'] !== 'boolean') {
+        return { valid: false, error: 'verification_result requires boolean verified' }
+      }
+      const reason = raw['reason']
+      if (reason !== undefined && reason !== null && typeof reason !== 'string') {
+        return { valid: false, error: 'Invalid reason in verification_result' }
+      }
+      return {
+        valid: true,
+        message: {
+          type: 'verification_result',
+          verified: raw['verified'],
+          reason: (reason as string | null | undefined) ?? null
         }
       }
     }
@@ -327,6 +565,9 @@ export function validateMessage(raw: unknown): ValidationResult {
           error: `Job range exceeds maximum block size (${MAX_BLOCK_BYTES} bytes)`
         }
       }
+      if (raw['transport'] !== undefined && !isValidTransport(raw['transport'])) {
+        return { valid: false, error: 'Invalid transport in job' }
+      }
       return {
         valid: true,
         message: {
@@ -334,7 +575,8 @@ export function validateMessage(raw: unknown): ValidationResult {
           jobId: raw['jobId'],
           url: raw['url'],
           rangeStart: raw['rangeStart'],
-          rangeEnd: rangeEnd as number | null
+          rangeEnd: rangeEnd as number | null,
+          ...(raw['transport'] !== undefined ? { transport: raw['transport'] } : {})
         }
       }
     }
@@ -417,6 +659,24 @@ export function validateMessage(raw: unknown): ValidationResult {
       }
     }
 
+    case 'complete': {
+      if (!isNonEmptyString(raw['jobId'], 128)) {
+        return { valid: false, error: 'Complete requires jobId' }
+      }
+      const bytesDownloaded = raw['bytesDownloaded']
+      if (bytesDownloaded !== undefined && !isSafeInteger(bytesDownloaded, 0)) {
+        return { valid: false, error: 'Complete requires non-negative integer bytesDownloaded' }
+      }
+      return {
+        valid: true,
+        message: {
+          type: 'complete',
+          jobId: raw['jobId'],
+          bytesDownloaded: bytesDownloaded as number | undefined
+        }
+      }
+    }
+
     case 'cancel': {
       if (!isNonEmptyString(raw['jobId'], 128)) {
         return { valid: false, error: 'Cancel requires jobId' }
@@ -454,6 +714,200 @@ export function validateMessage(raw: unknown): ValidationResult {
         message: { type: 'pong', timestamp: raw['timestamp'] }
       }
     }
+
+    case 'tcp_open': {
+      if (!isNonEmptyString(raw['connId'], 128)) {
+        return { valid: false, error: 'tcp_open requires connId' }
+      }
+      if (!isNonEmptyString(raw['host'], 256)) {
+        return { valid: false, error: 'tcp_open requires host' }
+      }
+      if (!isSafeInteger(raw['port'], 1, 65535)) {
+        return { valid: false, error: 'tcp_open requires valid port' }
+      }
+      if (raw['transport'] !== undefined && !isValidTransport(raw['transport'])) {
+        return { valid: false, error: 'Invalid transport in tcp_open' }
+      }
+      return {
+        valid: true,
+        message: {
+          type: 'tcp_open',
+          connId: raw['connId'],
+          host: raw['host'],
+          port: raw['port'],
+          ...(raw['transport'] !== undefined ? { transport: raw['transport'] } : {})
+        }
+      }
+    }
+
+    case 'tcp_opened': {
+      if (!isNonEmptyString(raw['connId'], 128)) {
+        return { valid: false, error: 'tcp_opened requires connId' }
+      }
+      const remoteAddress = raw['remoteAddress']
+      if (remoteAddress !== undefined && !isNonEmptyString(remoteAddress, 128)) {
+        return { valid: false, error: 'Invalid remoteAddress in tcp_opened' }
+      }
+      const remotePort = raw['remotePort']
+      if (remotePort !== undefined && !isSafeInteger(remotePort, 1, 65535)) {
+        return { valid: false, error: 'Invalid remotePort in tcp_opened' }
+      }
+      return {
+        valid: true,
+        message: {
+          type: 'tcp_opened',
+          connId: raw['connId'],
+          remoteAddress: remoteAddress as string | undefined,
+          remotePort: remotePort as number | undefined
+        }
+      }
+    }
+
+    case 'tcp_close': {
+      if (!isNonEmptyString(raw['connId'], 128)) {
+        return { valid: false, error: 'tcp_close requires connId' }
+      }
+      const reason = raw['reason']
+      if (reason !== undefined && !isNonEmptyString(reason, 512)) {
+        return { valid: false, error: 'Invalid reason in tcp_close' }
+      }
+      return {
+        valid: true,
+        message: {
+          type: 'tcp_close',
+          connId: raw['connId'],
+          reason: reason as string | undefined
+        }
+      }
+    }
+
+    case 'tcp_data': {
+      if (!isNonEmptyString(raw['connId'], 128)) {
+        return { valid: false, error: 'tcp_data requires connId' }
+      }
+      if (!isSafeInteger(raw['length'], 1, MAX_BLOCK_BYTES)) {
+        return { valid: false, error: 'tcp_data requires valid length' }
+      }
+      return {
+        valid: true,
+        message: { type: 'tcp_data', connId: raw['connId'], length: raw['length'] }
+      }
+    }
+
+    case 'udp_open': {
+      if (!isNonEmptyString(raw['sockId'], 128)) {
+        return { valid: false, error: 'udp_open requires sockId' }
+      }
+      if (raw['transport'] !== undefined && !isValidTransport(raw['transport'])) {
+        return { valid: false, error: 'Invalid transport in udp_open' }
+      }
+      return {
+        valid: true,
+        message: {
+          type: 'udp_open',
+          sockId: raw['sockId'],
+          ...(raw['transport'] !== undefined ? { transport: raw['transport'] } : {})
+        }
+      }
+    }
+
+    case 'udp_opened': {
+      if (!isNonEmptyString(raw['sockId'], 128)) {
+        return { valid: false, error: 'udp_opened requires sockId' }
+      }
+      if (!isSafeInteger(raw['port'], 0, 65535)) {
+        return { valid: false, error: 'udp_opened requires valid port' }
+      }
+      const address = raw['address']
+      if (address !== undefined && !isNonEmptyString(address, 128)) {
+        return { valid: false, error: 'Invalid address in udp_opened' }
+      }
+      return {
+        valid: true,
+        message: {
+          type: 'udp_opened',
+          sockId: raw['sockId'],
+          port: raw['port'],
+          address: address as string | undefined
+        }
+      }
+    }
+
+    case 'udp_close': {
+      if (!isNonEmptyString(raw['sockId'], 128)) {
+        return { valid: false, error: 'udp_close requires sockId' }
+      }
+      return { valid: true, message: { type: 'udp_close', sockId: raw['sockId'] } }
+    }
+
+    case 'udp_data': {
+      if (!isNonEmptyString(raw['sockId'], 128)) {
+        return { valid: false, error: 'udp_data requires sockId' }
+      }
+      if (!isNonEmptyString(raw['host'], 256)) {
+        return { valid: false, error: 'udp_data requires host' }
+      }
+      if (!isSafeInteger(raw['port'], 1, 65535)) {
+        return { valid: false, error: 'udp_data requires valid port' }
+      }
+      if (!isSafeInteger(raw['length'], 1, 65535)) {
+        return { valid: false, error: 'udp_data requires valid length' }
+      }
+      return {
+        valid: true,
+        message: {
+          type: 'udp_data',
+          sockId: raw['sockId'],
+          host: raw['host'],
+          port: raw['port'],
+          length: raw['length']
+        }
+      }
+    }
+
+    case 'dns_lookup': {
+      if (!isNonEmptyString(raw['reqId'], 128)) {
+        return { valid: false, error: 'dns_lookup requires reqId' }
+      }
+      if (!isNonEmptyString(raw['host'], 256)) {
+        return { valid: false, error: 'dns_lookup requires host' }
+      }
+      if (raw['transport'] !== undefined && !isValidTransport(raw['transport'])) {
+        return { valid: false, error: 'Invalid transport in dns_lookup' }
+      }
+      return {
+        valid: true,
+        message: {
+          type: 'dns_lookup',
+          reqId: raw['reqId'],
+          host: raw['host'],
+          ...(raw['transport'] !== undefined ? { transport: raw['transport'] } : {})
+        }
+      }
+    }
+
+    case 'dns_result': {
+      if (!isNonEmptyString(raw['reqId'], 128)) {
+        return { valid: false, error: 'dns_result requires reqId' }
+      }
+      const address = raw['address']
+      if (address !== undefined && !isNonEmptyString(address, 128)) {
+        return { valid: false, error: 'Invalid address in dns_result' }
+      }
+      const error = raw['error']
+      if (error !== undefined && !isNonEmptyString(error, 512)) {
+        return { valid: false, error: 'Invalid error in dns_result' }
+      }
+      return {
+        valid: true,
+        message: {
+          type: 'dns_result',
+          reqId: raw['reqId'],
+          address: address as string | undefined,
+          error: error as string | undefined
+        }
+      }
+    }
   }
 }
 
@@ -489,7 +943,13 @@ export function validateQrPayload(raw: unknown): QrPairingPayload | null {
  * Uses standard Uint8Array and DataView (no Node-specific imports) so it is
  * universally consumable by Android React Native, browser, and Node.
  */
-export function encodeDataFrame(header: DataFrameHeader, payload: Uint8Array): Uint8Array {
+/**
+ * Encodes a binary frame header and payload into an atomic binary frame:
+ * [4 bytes big-endian header length]
+ * [headerLength bytes: UTF-8 encoded JSON header]
+ * [payloadLength bytes: raw payload]
+ */
+export function encodeBinaryFrame(header: BinaryFrameHeader, payload: Uint8Array): Uint8Array {
   const encoder = new TextEncoder()
   const headerBytes = encoder.encode(JSON.stringify(header))
   const totalLength = 4 + headerBytes.byteLength + payload.byteLength
@@ -501,13 +961,17 @@ export function encodeDataFrame(header: DataFrameHeader, payload: Uint8Array): U
   return out
 }
 
+export function encodeDataFrame(header: DataFrameHeader, payload: Uint8Array): Uint8Array {
+  return encodeBinaryFrame(header, payload)
+}
+
 /**
- * Decodes an atomic binary data frame into its typed DataFrameHeader and payload.
+ * Decodes an atomic binary frame (data_header, tcp_data, or udp_data) into its typed header and payload.
  * Returns null if the frame is malformed, truncated, or invalid.
  */
-export function decodeDataFrame(
+export function decodeBinaryFrame(
   data: Uint8Array
-): { header: DataFrameHeader; payload: Uint8Array } | null {
+): { header: BinaryFrameHeader; payload: Uint8Array } | null {
   if (data.byteLength < 4) return null
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
   const headerLen = view.getUint32(0, false)
@@ -517,11 +981,27 @@ export function decodeDataFrame(
     const headerStr = decoder.decode(data.subarray(4, 4 + headerLen))
     const parsed = JSON.parse(headerStr)
     const res = validateMessage(parsed)
-    if (!res.valid || res.message.type !== 'data_header') return null
+    if (!res.valid) return null
+    const msg = res.message
+    if (msg.type !== 'data_header' && msg.type !== 'tcp_data' && msg.type !== 'udp_data') {
+      return null
+    }
     const payload = data.subarray(4 + headerLen)
-    if (payload.byteLength !== res.message.length) return null
-    return { header: res.message, payload }
+    if (payload.byteLength !== msg.length) return null
+    return { header: msg, payload }
   } catch {
     return null
   }
+}
+
+/**
+ * Decodes an atomic binary data frame into its typed DataFrameHeader and payload.
+ * Returns null if the frame is malformed, truncated, or invalid.
+ */
+export function decodeDataFrame(
+  data: Uint8Array
+): { header: DataFrameHeader; payload: Uint8Array } | null {
+  const decoded = decodeBinaryFrame(data)
+  if (!decoded || decoded.header.type !== 'data_header') return null
+  return { header: decoded.header, payload: decoded.payload }
 }

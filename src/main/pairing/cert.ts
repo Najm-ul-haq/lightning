@@ -65,7 +65,7 @@ function oid(str: string): Buffer {
  * Generates an in-memory, self-signed X.509 certificate and ECDSA P-256 private key
  * for TLS/WSS communication over the LAN without external dependencies.
  */
-export function generateSelfSignedCertificate(commonName = 'Plexo LAN'): GeneratedCertificate {
+export function generateSelfSignedCertificate(commonName = 'Lightning LAN'): GeneratedCertificate {
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ec', {
     namedCurve: 'prime256v1'
   })
@@ -180,7 +180,7 @@ function unsealSecret(sealed: string): string | null {
  */
 export function getOrCreateCertificate(
   storagePath?: string,
-  commonName = 'Plexo LAN'
+  commonName = 'Lightning LAN'
 ): GeneratedCertificate {
   if (storagePath && existsSync(storagePath)) {
     try {

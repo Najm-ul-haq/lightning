@@ -6,7 +6,7 @@ import { DEFAULT_SLOW_MODE_SPEED, type AppSettings, type DataLimitPeriod } from 
 import { readJson, updateJson } from '../jsonFile'
 
 // Speed and data limits, for every download together: what the user sets in Speed & data limits.
-// Every byte Plexo receives passes through take(), on the network it came in on — an HTTP
+// Every byte Lightning receives passes through take(), on the network it came in on — an HTTP
 // response's body and a torrent peer's socket alike — which says how long to stop reading for.
 // Stopping reading is what slows the sender: TCP's window fills, and it waits.
 
@@ -90,7 +90,7 @@ export class Limits {
       }
       return join(app.getPath('userData'), 'network-usage.json')
     }
-    const dir = process.env['PLEXO_USER_DATA'] ?? tmpdir()
+    const dir = process.env['LIGHTNING_USER_DATA'] ?? tmpdir()
     return join(dir, 'network-usage.json')
   }
 

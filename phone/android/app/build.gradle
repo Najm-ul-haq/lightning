@@ -15,9 +15,9 @@ android {
     buildToolsVersion rootProject.ext.buildToolsVersion
     compileSdk rootProject.ext.compileSdkVersion
 
-    namespace "com.plexo.phone"
+    namespace "com.lightning.phone"
     defaultConfig {
-        applicationId "com.plexo.phone"
+        applicationId "com.lightning.phone"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
@@ -31,6 +31,15 @@ android {
             keyAlias "androiddebugkey"
             keyPassword "android"
         }
+        release {
+            def releaseStoreFile = System.getenv("LIGHTNING_RELEASE_STORE_FILE") ?: project.findProperty("LIGHTNING_RELEASE_STORE_FILE")
+            if (releaseStoreFile) {
+                storeFile file(releaseStoreFile)
+                storePassword System.getenv("LIGHTNING_RELEASE_STORE_PASSWORD") ?: project.findProperty("LIGHTNING_RELEASE_STORE_PASSWORD")
+                keyAlias System.getenv("LIGHTNING_RELEASE_KEY_ALIAS") ?: project.findProperty("LIGHTNING_RELEASE_KEY_ALIAS")
+                keyPassword System.getenv("LIGHTNING_RELEASE_KEY_PASSWORD") ?: project.findProperty("LIGHTNING_RELEASE_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
@@ -38,7 +47,10 @@ android {
             signingConfig signingConfigs.debug
         }
         release {
-            signingConfig signingConfigs.debug
+            def hasReleaseSigning = signingConfigs.release.storeFile != null && signingConfigs.release.storeFile.exists()
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled false
             proguardFiles getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro"
         }

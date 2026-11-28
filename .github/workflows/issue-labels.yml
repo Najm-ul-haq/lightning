@@ -33,7 +33,7 @@ jobs:
                 'Captured by the browser extension': 'area: browser-extension',
                 'NZB / Usenet': 'area: usenet'
               },
-              'Which part of Plexo is this about?': {
+              'Which part of Lightning is this about?': {
                 'Using several networks together': 'area: networking',
                 'Downloading files (links, speed, resume)': 'area: download-engine',
                 'Torrents and magnet links': 'area: torrent',

@@ -1,6 +1,7 @@
 import { TITLE_BAR_HEIGHT } from '../theme'
+import { BRAND } from '@shared/brand'
 
-const isMac = window.plexo.platform === 'darwin'
+const isMac = window.lightning.platform === 'darwin'
 
 /** The window's title bar, the same on every OS: its name, centered, on a strip the window is
  * dragged by. The OS's own controls sit over it (see main/index.ts): macOS's traffic lights at
@@ -15,8 +16,9 @@ export function TitleBar(): React.JSX.Element {
       }`}
     >
       <div className="truncate font-sans text-[13px] leading-none font-semibold text-[var(--text-secondary)]">
-        Plexo
+        {BRAND.name}
       </div>
     </div>
   )
 }
+

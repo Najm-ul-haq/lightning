@@ -4,10 +4,10 @@ import { BLOCK, expect, test } from './fixtures'
 
 test.describe('Stage 3 UI: End-to-End Electron Phone Network Integration', () => {
   test('Complete phone pairing, connected status, download with phone row, and revocation', async ({
-    plexo,
+    lightning,
     serve
   }) => {
-    const page = plexo.page
+    const page = lightning.page
     const screenshotDir = join(__dirname, 'screenshots')
     await mkdir(screenshotDir, { recursive: true }).catch(() => {})
 
@@ -32,9 +32,9 @@ test.describe('Stage 3 UI: End-to-End Electron Phone Network Integration', () =>
 
     await page.screenshot({ path: join(screenshotDir, '1-pairing-dialog.png') })
 
-    // 2. Start pairing session via plexo API
+    // 2. Start pairing session via lightning API
     const session = await page.evaluate(async () => {
-      return await window.plexo.phoneStartPairing()
+      return await window.lightning.phoneStartPairing()
     })
 
     expect(session.qrDataUrl).toBeDefined()
@@ -72,18 +72,18 @@ test.describe('Stage 3 UI: End-to-End Electron Phone Network Integration', () =>
 
     // 4. Start HTTP Download with phone enabled
     const origin = await serve({ size: 16 * BLOCK })
-    const downloadId = await plexo.start(origin.url('/test-phone-file.bin'), origin.sha256, {
+    const downloadId = await lightning.start(origin.url('/test-phone-file.bin'), origin.sha256, {
       connections: 2
     })
 
     // Verify download is progressing or completed
-    await expect.poll(async () => (await plexo.byId(downloadId))?.status, { timeout: 15_000 }).toBe('completed')
+    await expect.poll(async () => (await lightning.byId(downloadId))?.status, { timeout: 15_000 }).toBe('completed')
 
     await page.screenshot({ path: join(screenshotDir, '3-download-phone-row.png') })
 
     // 5. Revoke / Unpair Phone
     await page.evaluate(async () => {
-      await window.plexo.phoneRevokeDevice('sim-phone-pixel8')
+      await window.lightning.phoneRevokeDevice('sim-phone-pixel8')
       const appStore = (window as unknown as Record<string, unknown>).__appStore as
         | { getState: () => { openSettings: (page?: string) => void } }
         | undefined

@@ -1,3 +1,4 @@
+import { BRAND } from '@shared/brand'
 import { AlertTriangle, Clock, Copy, RefreshCw, Smartphone } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { usePhoneStore } from '../store/usePhoneStore'
@@ -29,9 +30,9 @@ export function PhonePairingDialog({
   const [elapsedSeconds, setElapsedSeconds] = useState(0)
   const [copied, setCopied] = useState(false)
 
-  // Start pairing session when dialog opens if idle or cancelled
+  // Start pairing session whenever dialog opens and isn't already waiting
   useEffect(() => {
-    if (open && (pairingState === 'idle' || pairingState === 'cancelled')) {
+    if (open && pairingState !== 'waiting') {
       void startPairing()
     }
   }, [open, pairingState, startPairing])
@@ -85,7 +86,7 @@ export function PhonePairingDialog({
         {pairingState === 'waiting' && pairingSession && (
           <>
             <p className="text-[13px] leading-relaxed text-[var(--text-secondary)]">
-              Scan this QR code with the Plexo mobile app to link your phone.
+              Scan this QR code with the {BRAND.name} mobile app to link your phone.
             </p>
 
             <div className="flex items-center justify-center p-2">
@@ -125,7 +126,7 @@ export function PhonePairingDialog({
                 <span className="font-semibold">Taking longer than expected?</span>
                 <ul className="list-inside list-disc space-y-0.5 text-[11px] opacity-90">
                   <li>Ensure your phone and PC are on the exact same Wi-Fi network.</li>
-                  <li>Check Windows Firewall allows private network traffic for Plexo.</li>
+                  <li>Check Windows Firewall allows private network traffic for {BRAND.name}.</li>
                   <li>Check if your Wi-Fi router has AP/Client isolation enabled.</li>
                 </ul>
               </div>

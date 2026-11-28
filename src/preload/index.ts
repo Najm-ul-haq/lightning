@@ -25,7 +25,7 @@ function invoke<K extends keyof IpcContract>(
   return ipcRenderer.invoke(IpcChannels[channel], ...args)
 }
 
-const plexoApi = {
+const lightningApi = {
   platform: process.platform,
   // Sync on purpose — see InitialState. One small read, once, before the renderer's first paint.
   initialState: ipcRenderer.sendSync(IpcChannels.getInitialState) as InitialState,
@@ -165,18 +165,18 @@ const plexoApi = {
   }
 }
 
-export type PlexoApi = typeof plexoApi
+export type LightningApi = typeof lightningApi
 
-// Nothing in the renderer needs raw Electron/Node access — only the typed plexoApi above is
+// Nothing in the renderer needs raw Electron/Node access — only the typed lightningApi above is
 // exposed. The @electron-toolkit/preload electronAPI (which hands the renderer an unrestricted
 // ipcRenderer.invoke/send/on on any channel) is deliberately not bridged.
 if (process.contextIsolated) {
   try {
-    contextBridge.exposeInMainWorld('plexo', plexoApi)
+    contextBridge.exposeInMainWorld('lightning', lightningApi)
   } catch (error) {
     console.error(error)
   }
 } else {
   // @ts-ignore (define in dts)
-  window.plexo = plexoApi
+  window.lightning = lightningApi
 }

@@ -1,5 +1,6 @@
 import { stat, statfs } from 'node:fs/promises'
 import {
+  app,
   clipboard,
   dialog,
   ipcMain,
@@ -12,7 +13,8 @@ import {
 import qrcode from 'qrcode'
 import { IpcChannels } from '../../shared/ipc-channels'
 import type { IpcContract } from '../../shared/ipc-contract'
-import type { PhoneDeviceInfo, PhoneSchedulerEntry } from '../../shared/types'
+import type { PhoneDeviceInfo, PhoneSchedulerEntry, PhoneTransportStatusInfo } from '../../shared/types'
+import { phoneTransportNetworkId } from '../download/phone/phoneBridge'
 import {
   DEFAULT_SLOW_MODE_SPEED,
   DOWNLOADS_AT_ONCE,
@@ -67,7 +69,7 @@ async function openNetworkSettings(): Promise<void> {
 }
 
 /** Typed wrapper around ipcMain.handle — the channel name picks its args/result shape out of
- * IpcContract, so a handler here that doesn't match what plexoApi (preload) actually calls is a
+ * IpcContract, so a handler here that doesn't match what lightningApi (preload) actually calls is a
  * compile error instead of a silent runtime mismatch. */
 function handle<K extends keyof IpcContract>(
   channel: K,
@@ -100,7 +102,7 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): Down
     try {
       if (await carryOverNetworkPreferences(list)) await manager.applySettings(await loadSettings())
     } catch (error) {
-      console.error('[plexo] carrying network settings over failed', error)
+      console.error('[lightning] carrying network settings over failed', error)
     }
     manager.networksChanged()
     const window = getWindow()
@@ -117,7 +119,7 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): Down
       window.webContents.send(IpcChannels.telegramAuthChanged, state)
     }
   }
-  void telegram.restore().catch((error) => console.error('[plexo] telegram restore', error))
+  void telegram.restore().catch((error) => console.error('[lightning] telegram restore', error))
   const manager = new DownloadManager(getWindow, networks, telegram)
   // Waking from sleep, the networks may have changed without a poll in between to see it.
   powerMonitor.on('resume', () => {
@@ -183,7 +185,7 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): Down
         ...(!canSealPasswords() && { noKeychain: true })
       } satisfies InitialState
     } catch (error) {
-      console.error('[plexo] failed to read initial state', error)
+      console.error('[lightning] failed to read initial state', error)
       // No getPath() here — it may be what threw. An empty destination just keeps Start disabled.
       event.returnValue = {
         homeDir: '',
@@ -354,6 +356,41 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): Down
 
   /** Convert PhoneConnectionInfo (bridge-internal) to the shared PhoneDeviceInfo shape. */
   function toDeviceInfo(info: PhoneConnectionInfo): PhoneDeviceInfo {
+    const desktopIp = phoneBridge.getDesktopPublicIp()
+    const transports: PhoneTransportStatusInfo[] = []
+    for (const transport of ['cellular', 'wifi', 'ethernet'] as const) {
+      const capEntry = info.capabilities?.transports?.find((t) => t.transport === transport)
+      const tState = info.transportStates?.[transport]
+      const hasWifiLegacy = transport === 'wifi' && Boolean(info.capabilities?.publicIpWifi)
+      if (transport !== 'cellular' && !capEntry && !tState && !hasWifiLegacy) continue
+      const publicIp =
+        transport === 'cellular'
+          ? (info.capabilities?.publicIpCellular ?? capEntry?.publicIp ?? tState?.publicIp ?? null)
+          : transport === 'wifi'
+            ? (capEntry?.publicIp ?? info.capabilities?.publicIpWifi ?? tState?.publicIp ?? null)
+            : (capEntry?.publicIp ?? tState?.publicIp ?? null)
+      const available =
+        transport === 'cellular'
+          ? Boolean(capEntry ? capEntry.available : info.capabilities?.cellularAvailable)
+          : Boolean(capEntry ? capEntry.available : hasWifiLegacy)
+      const verified =
+        transport === 'cellular' ? info.verifiedCellular : Boolean(tState?.verified)
+      const reason =
+        transport === 'cellular' ? info.verificationReason : tState?.reason
+      const sameWan =
+        transport === 'wifi' &&
+        ((Boolean(publicIp) && Boolean(desktopIp) && publicIp === desktopIp) ||
+          Boolean(reason?.toLowerCase().includes('same wan')))
+      transports.push({
+        transport,
+        networkId: phoneTransportNetworkId(info.deviceId, transport),
+        available,
+        verified,
+        reason,
+        publicIp,
+        sameWan
+      })
+    }
     return {
       deviceId: info.deviceId,
       name: info.name,
@@ -362,19 +399,44 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): Down
       verificationReason: info.verificationReason,
       cellularIp: info.capabilities?.publicIpCellular ?? null,
       wifiIp: info.capabilities?.publicIpWifi ?? null,
+      transports,
       speedBytesPerSec: 0,
       bytesDownloaded: 0
     }
   }
 
   // Create the pairing server and phone bridge (TLS in production, plaintext in test).
-  const isTest = process.env.NODE_ENV === 'test' || Boolean(process.env.PLEXO_TEST)
+  const isTest =
+    !app.isPackaged &&
+    (process.env.NODE_ENV === 'test' || Boolean(process.env.LIGHTNING_TEST))
   const pairingServerOpts = isTest
     ? { useTls: false as const, allowLoopback: true }
     : {}
   const phonePairingServer = new PairingServer(pairingServerOpts)
   const phoneBridge = new PhoneBridge({ server: phonePairingServer, limits: manager.limits })
   manager.setPhoneBridge(phoneBridge)
+
+  // Asynchronously resolve desktop's own public IP for phone cellular verification comparison
+  if (!isTest) {
+    fetch('https://api4.ipify.org')
+      .then((res) => res.text())
+      .then((ip) => {
+        const clean = ip.trim()
+        if (clean) {
+          phoneBridge.setDesktopPublicIp(clean)
+        }
+      })
+      .catch(() => {})
+  }
+
+  const DEFAULT_PHONE_PAIRING_PORT = 7443
+
+  // Automatically start the pairing server on desktop launch so paired phones can reconnect
+  if (!isTest) {
+    void phonePairingServer.start(undefined, DEFAULT_PHONE_PAIRING_PORT).catch((err) => {
+      console.warn('Failed to start phone pairing server on startup:', err)
+    })
+  }
 
   // Wire PhoneBridge events → renderer push.
   phoneBridge.on('phone-connected', (info: PhoneConnectionInfo) => {
@@ -428,7 +490,7 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): Down
   let phoneEnabled = true
 
   handle('phoneStartPairing', async (_event, preferredAddress?: string) => {
-    await phonePairingServer.start()
+    await phonePairingServer.start(undefined, DEFAULT_PHONE_PAIRING_PORT)
     const session = phonePairingServer.startPairingSession(undefined, preferredAddress)
     const payload =
       typeof session.qrPayload === 'string' ? session.qrPayload : JSON.stringify(session.qrPayload)
@@ -459,7 +521,7 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): Down
     // Propagate to bridge so the scheduler knows.
     phoneBridge.setEnabled(enabled)
     if (enabled) {
-      void phonePairingServer.start().catch(() => {})
+      void phonePairingServer.start(undefined, DEFAULT_PHONE_PAIRING_PORT).catch(() => {})
     }
   })
 

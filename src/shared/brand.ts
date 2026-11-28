@@ -5,18 +5,20 @@
  * white-labeling or rebranding the application is a single-file change.
  */
 export const BRAND = {
-  /** Full product name displayed in headers, titles, and dialogs. */
-  productName: 'Plexo',
-  /** Shortened brand name used in compact spaces or identifiers. */
-  shortName: 'Plexo',
-  /** Unique application identifier. */
-  appId: 'is.plexo.app',
+  /** Full product name shown in product surfaces. */
+  name: 'Lightning',
+  shortName: 'Lightning',
+  appId: 'com.lightning.app',
+  androidApplicationId: 'com.lightning.phone',
+  website: '',
+  supportUrl: '',
+  updateFeedUrl: 'https://github.com/Najm-ul-haq/lightning/releases/latest',
   /** Brand tagline. */
   tagline: 'Multi-network download manager',
   /** Instructional prompt displayed next to the mobile pairing QR code. */
   pairingPrompt: 'Scan with the companion app to download over mobile data',
   /** Name of the companion mobile application. */
-  mobileAppName: 'Plexo Mobile'
+  mobileAppName: 'Lightning'
 } as const
 
 export type BrandConfig = typeof BRAND

@@ -8,13 +8,11 @@ import {
 } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import { IpcChannels } from '../shared/ipc-channels'
+import { BRAND } from '../shared/brand'
 import type { UpdateState } from '../shared/types'
 import { saveSettings } from './settings'
 
 const CHECK_EVERY_MS = 4 * 60 * 60_000
-/** Where an update the app couldn't install itself is downloaded from instead. */
-const DOWNLOAD_PAGE = 'https://getplexo.app/'
-
 let state: UpdateState = { status: 'idle', autoUpdate: true }
 let getWindow: () => BrowserWindow | null = () => null
 /** A check asked for from the menu answers even when there's nothing new. */
@@ -58,7 +56,7 @@ function setAutoUpdate(on: boolean): void {
   autoUpdater.autoDownload = on
   set({ autoUpdate: on })
   saveSettings({ autoUpdate: on }).catch((error) =>
-    console.error('[plexo] failed to save the automatic updates setting', error)
+    console.error('[lightning] failed to save the automatic updates setting', error)
   )
   if (on && state.status === 'available') download()
 }
@@ -66,6 +64,7 @@ function setAutoUpdate(on: boolean): void {
 /** The same items in the macOS app menu and in the menu the status bar's update button opens —
  * Windows and Linux windows show no menu bar, so that button is their only way to these. */
 function menuItems(): MenuItemConstructorOptions[] {
+  if (!BRAND.updateFeedUrl) return []
   const { status, version } = state
   const items: MenuItemConstructorOptions[] = []
   if (status === 'ready') {
@@ -77,11 +76,11 @@ function menuItems(): MenuItemConstructorOptions[] {
   } else if (status === 'downloading') {
     items.push({ label: `Downloading ${version}…`, enabled: false })
   } else if (status === 'available') {
-    items.push({ label: `Download Plexo ${version}`, click: download })
+    items.push({ label: `Download Lightning ${version}`, click: download })
   } else if (status === 'error') {
     items.push({
-      label: `Get Plexo ${version} from the Website…`,
-      click: () => void shell.openExternal(DOWNLOAD_PAGE)
+      label: `Get Lightning ${version} from the Website…`,
+      click: () => void shell.openExternal(BRAND.updateFeedUrl)
     })
   }
   items.push(
@@ -101,6 +100,7 @@ function menuItems(): MenuItemConstructorOptions[] {
 }
 
 export function showUpdateMenu(): void {
+  if (!BRAND.updateFeedUrl) return
   const window = getWindow()
   if (window) Menu.buildFromTemplate(menuItems()).popup({ window })
 }
@@ -139,7 +139,17 @@ function setAppMenu(): void {
  * there isn't one. */
 export function startUpdater(window: () => BrowserWindow | null, autoUpdate: boolean): void {
   getWindow = window
+  if (!BRAND.updateFeedUrl) {
+    state = { status: 'idle', autoUpdate: false }
+    setAppMenu()
+    return
+  }
   state = { ...state, autoUpdate }
+  autoUpdater.setFeedURL({
+    provider: 'github',
+    owner: 'Najm-ul-haq',
+    repo: 'lightning'
+  })
   autoUpdater.autoDownload = autoUpdate
   // On by default for an rc build, and then it only ever looks for newer rc tags: 1.0.0 would
   // never reach it. Off, every build follows Latest, whatever its version. A release marked
@@ -149,7 +159,7 @@ export function startUpdater(window: () => BrowserWindow | null, autoUpdate: boo
   autoUpdater.on('checking-for-update', () => set({ status: 'checking' }))
   autoUpdater.on('update-not-available', () => {
     set({ status: 'idle', version: undefined })
-    answer('You’re up to date', `Plexo ${app.getVersion()} is the newest version.`)
+    answer('You’re up to date', `Lightning ${app.getVersion()} is the newest version.`)
   })
   autoUpdater.on('update-available', ({ version }) => {
     asked = false
@@ -161,7 +171,7 @@ export function startUpdater(window: () => BrowserWindow | null, autoUpdate: boo
   })
   autoUpdater.on('update-downloaded', ({ version }) => set({ status: 'ready', version }))
   autoUpdater.on('error', (error) => {
-    console.error('[plexo] update failed', error)
+    console.error('[lightning] update failed', error)
     // Before an update is found (offline, GitHub down) there's nothing to show. After, the
     // website still has it — the way an unsigned Mac build, which can't install it, gets it.
     set({ status: state.version ? 'error' : 'idle' })

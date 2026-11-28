@@ -41,7 +41,7 @@ export const usePhoneStore = create<PhoneStore>()((set, get) => ({
   startPairing: async (preferredAddress?: string) => {
     set({ pairingState: 'waiting', pairingSession: null })
     try {
-      const session = await window.plexo.phoneStartPairing(preferredAddress)
+      const session = await window.lightning.phoneStartPairing(preferredAddress)
       set({ pairingSession: session, pairingState: 'waiting' })
     } catch {
       set({ pairingState: 'failed', pairingSession: null })
@@ -50,7 +50,7 @@ export const usePhoneStore = create<PhoneStore>()((set, get) => ({
 
   cancelPairing: async () => {
     try {
-      await window.plexo.phoneCancelPairing()
+      await window.lightning.phoneCancelPairing()
     } catch {
       // Best-effort
     }
@@ -58,23 +58,23 @@ export const usePhoneStore = create<PhoneStore>()((set, get) => ({
   },
 
   revokeDevice: async (deviceId) => {
-    await window.plexo.phoneRevokeDevice(deviceId)
+    await window.lightning.phoneRevokeDevice(deviceId)
     set((state) => ({
       devices: state.devices.filter((d) => d.deviceId !== deviceId)
     }))
   },
 
   setPhoneEnabled: async (enabled) => {
-    await window.plexo.phoneSetEnabled(enabled)
+    await window.lightning.phoneSetEnabled(enabled)
     set({ phoneEnabled: enabled })
   },
 
   setDataLimit: async (deviceId, limit) => {
-    await window.plexo.phoneSetDataLimit(deviceId, limit)
+    await window.lightning.phoneSetDataLimit(deviceId, limit)
   },
 
   resetUsage: async (deviceId) => {
-    await window.plexo.phoneResetUsage(deviceId)
+    await window.lightning.phoneResetUsage(deviceId)
     set((state) => {
       const usage = { ...state.usage }
       delete usage[deviceId]
@@ -84,7 +84,7 @@ export const usePhoneStore = create<PhoneStore>()((set, get) => ({
 
   loadDevices: async () => {
     try {
-      const devices = await window.plexo.phoneListDevices()
+      const devices = await window.lightning.phoneListDevices()
       set({ devices })
     } catch {
       // Best-effort
@@ -93,7 +93,7 @@ export const usePhoneStore = create<PhoneStore>()((set, get) => ({
 
   loadUsage: async () => {
     try {
-      const usage = await window.plexo.phoneGetUsage()
+      const usage = await window.lightning.phoneGetUsage()
       set({ usage })
     } catch {
       // Best-effort

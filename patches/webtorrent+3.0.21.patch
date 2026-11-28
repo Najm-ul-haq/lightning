@@ -33,10 +33,20 @@ index 212f038..0fc41b3 100644
    }
  
 diff --git a/node_modules/webtorrent/lib/torrent.js b/node_modules/webtorrent/lib/torrent.js
-index 771a87f..88f4893 100644
+index 771a87f..9206aa1 100644
 --- a/node_modules/webtorrent/lib/torrent.js
 +++ b/node_modules/webtorrent/lib/torrent.js
-@@ -1120,6 +1120,23 @@ export default class Torrent extends EventEmitter {
+@@ -509,7 +509,8 @@ export default class Torrent extends EventEmitter {
+       }
+       let res
+       try {
+-        res = await fetch(url, opts)
++        const customFetch = self.client.tracker?.proxyOpts?.fetch || fetch
++        res = await customFetch(url, opts)
+       } catch (err) {
+         self.emit('warning', new Error(`http error from xs param: ${url}`))
+         return cb(null)
+@@ -1120,6 +1121,23 @@ export default class Torrent extends EventEmitter {
      return newPeer
    }
  
@@ -60,7 +70,7 @@ index 771a87f..88f4893 100644
    addWebSeed (urlOrConn) {
      if (this.destroyed) throw new Error('torrent is destroyed')
  
-@@ -1287,7 +1304,7 @@ export default class Torrent extends EventEmitter {
+@@ -1287,7 +1305,7 @@ export default class Torrent extends EventEmitter {
      this._updateSelections()
    }
  
@@ -69,7 +79,7 @@ index 771a87f..88f4893 100644
      this._debug('got wire %s (%s)', wire._debugId, addr || 'Unknown')
  
      this.wires.push(wire)
-@@ -1380,7 +1397,7 @@ export default class Torrent extends EventEmitter {
+@@ -1380,7 +1398,7 @@ export default class Torrent extends EventEmitter {
  
      // Hook to allow user-defined `bittorrent-protocol` extensions
      // More info: https://github.com/webtorrent/bittorrent-protocol#extension-api
@@ -78,7 +88,7 @@ index 771a87f..88f4893 100644
  
      if (this.ready) {
        queueMicrotask(() => {
-@@ -2122,7 +2139,7 @@ export default class Torrent extends EventEmitter {
+@@ -2122,7 +2140,7 @@ export default class Torrent extends EventEmitter {
        const utpServer = this.client._utpServer
        peer.conn = utpServer ? utpServer.connect(opts.port, opts.host) : utp.connect(opts.port, opts.host)
      } else {
@@ -87,7 +97,7 @@ index 771a87f..88f4893 100644
      }
  
      const conn = peer.conn
-@@ -2143,7 +2160,7 @@ export default class Torrent extends EventEmitter {
+@@ -2143,7 +2161,7 @@ export default class Torrent extends EventEmitter {
  
      // When connection closes, attempt reconnect after timeout (with exponential backoff)
      conn.on('close', () => {

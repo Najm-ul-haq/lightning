@@ -82,7 +82,7 @@ async function fetchHttpRange(
 }
 
 async function main(): Promise<void> {
-  console.log('[SimPhone] Simulated Phone Client for Plexo Mobile Network')
+  console.log('[SimPhone] Simulated Phone Client for Lightning Mobile Network')
   console.log('[SimPhone] Reading pairing payload...')
 
   const raw = await getPayload()

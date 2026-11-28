@@ -17,9 +17,9 @@ async function chooseMore(page: Page, name: string | RegExp): Promise<void> {
   await page.getByRole('menuitem', { name }).click()
 }
 
-async function stubTrash(plexo: import('./fixtures').PlexoApp, destination: string): Promise<void> {
+async function stubTrash(lightning: import('./fixtures').LightningApp, destination: string): Promise<void> {
   await mkdir(destination)
-  await plexo.evaluateMain(({ shell }, dest) => {
+  await lightning.evaluateMain(({ shell }, dest) => {
     shell.trashItem = async (path: string): Promise<void> => {
       const { rename } = process.getBuiltinModule('node:fs/promises')
       const { basename, join } = process.getBuiltinModule('node:path')
@@ -29,28 +29,28 @@ async function stubTrash(plexo: import('./fixtures').PlexoApp, destination: stri
 }
 
 test('mixed selection applies actions only to eligible downloads and keeps finished files', async ({
-  plexo,
+  lightning,
   serve
 }) => {
   const complete = await serve({ size: BLOCK })
-  await plexo.start(complete.url(), complete.sha256, { fileName: 'finished.bin' })
-  const finished = await plexo.waitForStatus('completed')
+  await lightning.start(complete.url(), complete.sha256, { fileName: 'finished.bin' })
+  const finished = await lightning.waitForStatus('completed')
   const failed = await serve({ size: 16 * BLOCK })
   const held = failed.hold(4 * BLOCK)
-  await plexo.start(failed.url(), failed.sha256, { fileName: 'expired.bin' })
+  await lightning.start(failed.url(), failed.sha256, { fileName: 'expired.bin' })
   await held
   failed.setRule(() => ({ status: 403 }))
   failed.release()
-  await plexo.waitForStatus('error')
+  await lightning.waitForStatus('error')
   const paused = await serve({ size: 16 * BLOCK })
   const pausedHeld = paused.hold(4 * BLOCK)
-  const pausedId = await plexo.start(paused.url(), paused.sha256, { fileName: 'paused.bin' })
+  const pausedId = await lightning.start(paused.url(), paused.sha256, { fileName: 'paused.bin' })
   await pausedHeld
-  await plexo.api.pauseDownload(pausedId)
+  await lightning.api.pauseDownload(pausedId)
   paused.release()
-  await plexo.waitForStatus('paused')
+  await lightning.waitForStatus('paused')
 
-  const page = plexo.page
+  const page = lightning.page
   const beforeSelection = await page
     .getByRole('button', { name: 'Open paused.bin', exact: true })
     .boundingBox()
@@ -108,38 +108,38 @@ test('mixed selection applies actions only to eligible downloads and keeps finis
 })
 
 test('missing finished files can leave the list but are excluded from file removal', async ({
-  plexo,
+  lightning,
   serve
 }) => {
   const origin = await serve({ size: BLOCK })
-  await plexo.start(origin.url(), origin.sha256)
-  const complete = await plexo.waitForStatus('completed')
+  await lightning.start(origin.url(), origin.sha256)
+  const complete = await lightning.waitForStatus('completed')
   // Rename instead of delete so automatic fixture integrity checks can still inspect the bytes.
   const { rename } = await import('node:fs/promises')
   await rename(complete.destinationPath, `${complete.destinationPath}.moved`)
-  await plexo.page.reload()
-  await plexo.page
+  await lightning.page.reload()
+  await lightning.page
     .getByRole('checkbox', { name: `Select ${complete.fileName}`, exact: true })
     .check()
-  await expect(plexo.page.getByRole('button', { name: /^Move/ })).toHaveCount(0)
-  await plexo.page.getByRole('button', { name: 'Remove from list (1)', exact: true }).click()
-  await plexo.page
+  await expect(lightning.page.getByRole('button', { name: /^Move/ })).toHaveCount(0)
+  await lightning.page.getByRole('button', { name: 'Remove from list (1)', exact: true }).click()
+  await lightning.page
     .getByRole('alertdialog')
     .getByRole('button', { name: 'Remove', exact: true })
     .click()
-  await expect(plexo.page.getByText('No downloads yet', { exact: true })).toBeVisible()
+  await expect(lightning.page.getByText('No downloads yet', { exact: true })).toBeVisible()
   await rename(`${complete.destinationPath}.moved`, complete.destinationPath)
 })
 
 test('showing a file that has moved says so in a dialog, not on the page', async ({
-  plexo,
+  lightning,
   serve
 }) => {
   const origin = await serve({ size: BLOCK })
-  await plexo.start(origin.url(), origin.sha256)
-  const complete = await plexo.waitForStatus('completed')
+  await lightning.start(origin.url(), origin.sha256)
+  const complete = await lightning.waitForStatus('completed')
   const { rename } = await import('node:fs/promises')
-  const page = plexo.page
+  const page = lightning.page
   // The window lists history again just after a download finishes and whenever it's focused,
   // checking each file. Move the file only once that listing is in (there are finished ones to
   // clear) and the menu is open, so neither can see it gone first.
@@ -166,14 +166,14 @@ test('showing a file that has moved says so in a dialog, not on the page', async
 })
 
 test('trashing finished torrent files preserves unrelated files in the torrent folder', async ({
-  plexo,
+  lightning,
   dirs
 }) => {
   const swarm = await new Swarm().start()
   try {
     const files = [named(seededBytes(BLOCK, 81), 'a.bin'), named(seededBytes(BLOCK, 82), 'b.bin')]
     const torrent = await swarm.seed(files, { folder: 'Owned', pieceLength: 16 * 1024 })
-    await plexo.start(
+    await lightning.start(
       await torrentFileOnDisk(torrent),
       treeSha(
         files.map((data) => ({
@@ -182,20 +182,20 @@ test('trashing finished torrent files preserves unrelated files in the torrent f
         }))
       )
     )
-    const completed = await plexo.waitForTorrentStatus('completed')
+    const completed = await lightning.waitForTorrentStatus('completed')
     await writeFile(join(completed.destinationPath, 'personal.txt'), 'keep me')
     const trash = join(dirs.dest, 'test-trash')
-    await stubTrash(plexo, trash)
-    await plexo.page
+    await stubTrash(lightning, trash)
+    await lightning.page
       .getByRole('checkbox', { name: `Select ${completed.fileName}`, exact: true })
       .check()
     const trashName = process.platform === 'win32' ? 'Recycle Bin' : 'Trash'
-    await chooseMore(plexo.page, `Move file to ${trashName}`)
-    await plexo.page
+    await chooseMore(lightning.page, `Move file to ${trashName}`)
+    await lightning.page
       .getByRole('alertdialog')
       .getByRole('button', { name: 'Delete file', exact: true })
       .click()
-    await expect(plexo.page.getByText('No downloads yet', { exact: true })).toBeVisible()
+    await expect(lightning.page.getByText('No downloads yet', { exact: true })).toBeVisible()
     expect(await readFile(join(completed.destinationPath, 'personal.txt'), 'utf8')).toBe('keep me')
     for (const file of files)
       expect(existsSync(join(trash, basename((file as { name?: string }).name!)))).toBe(true)
@@ -205,7 +205,7 @@ test('trashing finished torrent files preserves unrelated files in the torrent f
 })
 
 test('cancelling an unfinished torrent preserves unrelated files in its folder', async ({
-  plexo
+  lightning
 }) => {
   const swarm = await new Swarm().start()
   try {
@@ -218,7 +218,7 @@ test('cancelling an unfinished torrent preserves unrelated files in its folder',
       pieceLength: 16 * 1024,
       uploadLimit: 64 * 1024
     })
-    const id = await plexo.start(
+    const id = await lightning.start(
       await torrentFileOnDisk(torrent),
       treeSha(
         files.map((data) => ({
@@ -227,10 +227,10 @@ test('cancelling an unfinished torrent preserves unrelated files in its folder',
         }))
       )
     )
-    await plexo.api.pauseDownload(id)
-    const paused = await plexo.waitForTorrentStatus('paused')
+    await lightning.api.pauseDownload(id)
+    const paused = await lightning.waitForTorrentStatus('paused')
     await writeFile(join(paused.destinationPath, 'personal.txt'), 'keep me')
-    await plexo.api.removeDownload(id)
+    await lightning.api.removeDownload(id)
     expect(await readFile(join(paused.destinationPath, 'personal.txt'), 'utf8')).toBe('keep me')
     expect(existsSync(join(paused.destinationPath, 'a.bin'))).toBe(false)
     expect(existsSync(join(paused.destinationPath, 'b.bin'))).toBe(false)
@@ -240,21 +240,21 @@ test('cancelling an unfinished torrent preserves unrelated files in its folder',
 })
 
 test('a removal that fails for one download still removes the rest, and asks again about only that one', async ({
-  plexo,
+  lightning,
   serve,
   dirs
 }) => {
   const first = await serve({ size: BLOCK })
-  await plexo.start(first.url(), first.sha256, { fileName: 'goes.bin' })
-  await plexo.waitForStatus('completed')
+  await lightning.start(first.url(), first.sha256, { fileName: 'goes.bin' })
+  await lightning.waitForStatus('completed')
   const second = await serve({ size: BLOCK })
-  await plexo.start(second.url(), second.sha256, { fileName: 'stays.bin' })
+  await lightning.start(second.url(), second.sha256, { fileName: 'stays.bin' })
   await expect
-    .poll(async () => (await plexo.all()).filter((d) => d.status === 'completed').length)
+    .poll(async () => (await lightning.all()).filter((d) => d.status === 'completed').length)
     .toBe(2)
   const trashed = join(dirname(dirs.dest), 'test-trash')
   await mkdir(trashed)
-  await plexo.evaluateMain(({ shell }, dest) => {
+  await lightning.evaluateMain(({ shell }, dest) => {
     shell.trashItem = async (path: string): Promise<void> => {
       const { rename } = process.getBuiltinModule('node:fs/promises')
       const { basename, join } = process.getBuiltinModule('node:path')
@@ -263,7 +263,7 @@ test('a removal that fails for one download still removes the rest, and asks aga
     }
   }, trashed)
 
-  const page = plexo.page
+  const page = lightning.page
   await page.getByRole('checkbox', { name: 'Select goes.bin', exact: true }).check()
   await page.getByRole('checkbox', { name: 'Select stays.bin', exact: true }).check()
   await page.getByRole('button', { name: /^Move to (Trash|Recycle Bin) \(2\)$/ }).click()
@@ -277,18 +277,18 @@ test('a removal that fails for one download still removes the rest, and asks aga
 })
 
 test('search and filter interaction with selection: no crash on empty query filter, Cmd+A selects matching only, Esc clears selection', async ({
-  plexo,
+  lightning,
   serve
 }) => {
   const first = await serve({ size: BLOCK })
-  await plexo.start(first.url(), first.sha256, { fileName: 'alpha-doc.bin' })
-  await plexo.waitForStatus('completed')
+  await lightning.start(first.url(), first.sha256, { fileName: 'alpha-doc.bin' })
+  await lightning.waitForStatus('completed')
 
   const second = await serve({ size: BLOCK })
-  await plexo.start(second.url(), second.sha256, { fileName: 'beta-video.bin' })
-  await plexo.waitForStatus('completed')
+  await lightning.start(second.url(), second.sha256, { fileName: 'beta-video.bin' })
+  await lightning.waitForStatus('completed')
 
-  const page = plexo.page
+  const page = lightning.page
   const search = page.getByRole('textbox', { name: 'Search downloads' })
 
   // 1. Pick a status filter ('Finished') and type a query matching nothing ('zzz').
@@ -331,14 +331,14 @@ test('search and filter interaction with selection: no crash on empty query filt
 })
 
 test('Cmd/Ctrl+A selects the list while a menu that was just closed is still fading out', async ({
-  plexo,
+  lightning,
   serve
 }) => {
   const origin = await serve({ size: BLOCK })
-  await plexo.start(origin.url(), origin.sha256, { fileName: 'alpha-doc.bin' })
-  await plexo.waitForStatus('completed')
+  await lightning.start(origin.url(), origin.sha256, { fileName: 'alpha-doc.bin' })
+  await lightning.waitForStatus('completed')
 
-  const page = plexo.page
+  const page = lightning.page
   // A closed menu stays in the page until its exit animation ends, which waits on a frame: in
   // a hidden window on Windows and Linux that can take seconds. A long fade holds it there on
   // every platform.
@@ -353,13 +353,13 @@ test('Cmd/Ctrl+A selects the list while a menu that was just closed is still fad
   await expect(page.getByRole('checkbox', { name: 'Select alpha-doc.bin' })).toBeChecked()
 })
 
-test('Esc that closes a menu or a dialog keeps the selection', async ({ plexo, serve }) => {
+test('Esc that closes a menu or a dialog keeps the selection', async ({ lightning, serve }) => {
   for (const fileName of ['one.bin', 'two.bin']) {
     const origin = await serve({ size: BLOCK })
-    await plexo.start(origin.url(), origin.sha256, { fileName })
-    await plexo.waitForStatus('completed')
+    await lightning.start(origin.url(), origin.sha256, { fileName })
+    await lightning.waitForStatus('completed')
   }
-  const page = plexo.page
+  const page = lightning.page
   const one = page.getByRole('checkbox', { name: 'Select one.bin', exact: true })
   await one.check()
 
@@ -385,33 +385,33 @@ test('Esc that closes a menu or a dialog keeps the selection', async ({ plexo, s
 })
 
 test('search box maintains minimum usable width at 720px minimum window width with active download', async ({
-  plexo,
+  lightning,
   serve
 }) => {
   // Set window to minimum 720px width
-  await plexo.evaluateMain(({ BrowserWindow }) => {
+  await lightning.evaluateMain(({ BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows()[0]
     window.setSize(720, 620)
   }, null)
   // The default schedule allows 0:00–7:00, so set the clock inside it: otherwise the download
   // waits for the schedule and never starts.
-  await plexo.evaluateMain(() => {
+  await lightning.evaluateMain(() => {
     const insideSchedule = new Date(2000, 0, 1, 3).getTime()
     Date.now = () => insideSchedule
   }, null)
-  await plexo.api.updateSettings({
+  await lightning.api.updateSettings({
     downloadSchedule: { ...DEFAULT_DOWNLOAD_SCHEDULE, enabled: true }
   })
   // The window reads the schedule when it loads, so reload it to show the schedule button.
-  await plexo.page.reload()
-  await expect(plexo.page.getByRole('button', { name: 'Download schedule enabled' })).toBeVisible()
+  await lightning.page.reload()
+  await expect(lightning.page.getByRole('button', { name: 'Download schedule enabled' })).toBeVisible()
 
   const origin = await serve({ size: 24 * BLOCK })
   const reached = origin.hold(6 * BLOCK)
-  await plexo.start(origin.url(), origin.sha256, { fileName: 'active-download.bin' })
+  await lightning.start(origin.url(), origin.sha256, { fileName: 'active-download.bin' })
   await reached
 
-  const page = plexo.page
+  const page = lightning.page
   const searchInput = page.getByRole('textbox', { name: 'Search downloads' })
   await expect(searchInput).toBeVisible()
 

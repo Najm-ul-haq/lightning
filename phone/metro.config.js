@@ -7,7 +7,7 @@ const sharedPath = path.resolve(__dirname, '..', 'src', 'shared')
 const phoneNodeModules = path.resolve(__dirname, 'node_modules')
 
 /**
- * Metro configuration for Plexo phone app.
+ * Metro configuration for Lightning phone app.
  */
 const config = {
   watchFolders: [sharedPath],

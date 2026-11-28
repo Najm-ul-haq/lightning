@@ -11,6 +11,19 @@ export interface NetworkAddress {
 
 export type ThemeSource = 'light' | 'dark'
 
+export interface NetworkInterfaceDiagnostics {
+  /** True when the adapter has a default route (0.0.0.0/0 or ::/0) in the OS routing table. */
+  hasGateway: boolean
+  /** True when an outbound TCP probe bound strictly to this adapter succeeded. */
+  internetReachable?: boolean
+  /** True for virtual / host-only / hypervisor adapters that should not participate. */
+  isVirtual?: boolean
+  /** OS interface metric (lower = preferred by OS routing). */
+  metric?: number
+  /** Reason this adapter is excluded from downloads, if ineligible. */
+  ineligibleReason?: string
+}
+
 export interface NetworkInterfaceInfo {
   /** Stable identifier for this interface: the OS device name (e.g. "en0"), or "usb:<serial>" for
    * a phone tethered over USB on Linux, whose device name changes each time it is plugged in. */
@@ -20,6 +33,7 @@ export interface NetworkInterfaceInfo {
   addresses: NetworkAddress[]
   kind: NetworkInterfaceKind
   mac?: string
+  diagnostics?: NetworkInterfaceDiagnostics
 }
 
 interface ProbeResultBase {
@@ -144,6 +158,8 @@ export interface TorrentPeerState {
   speedBytesPerSec: number
   bytesUploaded: number
   uploadSpeedBytesPerSec: number
+  /** Per-download opt-in to route torrent traffic over paired phone's mobile data. */
+  usePhone?: boolean
 }
 
 export type HttpBlockStatus = 'pending' | 'downloading' | 'completed'
@@ -230,13 +246,13 @@ export interface TelegramCredentials {
 }
 
 /** Where Telegram sign-in stands, as the login dialog shows it. Credentials are the user's own
- * api_id/api_hash from my.telegram.org — unless the release build bundles Plexo's own
+ * api_id/api_hash from my.telegram.org — unless the release build bundles Lightning's own
  * (`bundled`), in which case the api form becomes an advanced fallback. The api_hash itself
  * never crosses to the window: it's the bundled secret in release builds, and the user's own
  * is a stored secret either way. */
 export interface TelegramAuthState {
   signedIn: boolean
-  /** The release build ships Plexo's own credentials: sign in with a phone (or the QR) alone. */
+  /** The release build ships Lightning's own credentials: sign in with a phone (or the QR) alone. */
   bundled?: boolean
   /** The stored api registration is the user's own (not the bundled pair) — its api_hash field
    * can stay empty and the stored keys keep winning. */
@@ -307,6 +323,7 @@ export interface DownloadNetworkBase {
 export interface HttpDownloadNetwork extends DownloadNetworkBase {
   transfer: 'http'
   deviceId?: string
+  phoneTransport?: 'cellular' | 'wifi' | 'ethernet'
   cellularIp?: string
   wifiIp?: string
   verifiedCellular?: boolean
@@ -318,10 +335,24 @@ export interface PhoneDownloadNetwork extends HttpDownloadNetwork {
   verifiedCellular: boolean
 }
 
+export type PhoneConnectionState =
+  | 'disconnected'
+  | 'connecting'
+  | 'connected'
+  | 'routed'
+  | 'reconnecting'
+  | 'error'
+
 export interface TorrentDownloadNetwork extends DownloadNetworkBase {
   transfer: 'torrent'
   bytesUploaded: number
   uploadSpeedBytesPerSec: number
+  deviceId?: string
+  phoneTransport?: 'cellular' | 'wifi' | 'ethernet'
+  cellularIp?: string
+  wifiIp?: string
+  verifiedCellular?: boolean
+  phoneState?: PhoneConnectionState
 }
 
 export type DownloadNetwork = HttpDownloadNetwork | TorrentDownloadNetwork | TelegramDownloadNetwork
@@ -401,6 +432,8 @@ export interface TorrentDownloadState extends DownloadStateBase {
   skippedBytes: number
   bytesUploaded: number
   uploadSpeedBytesPerSec: number
+  /** Per-download opt-in to route torrent traffic over paired phone's mobile data. */
+  usePhone?: boolean
 }
 
 export interface TelegramDownloadState extends DownloadStateBase {
@@ -558,7 +591,7 @@ export interface NetworkPreference {
   off?: boolean
   /** Bytes a second all downloads together may take over it. */
   speedLimit?: number
-  /** Bytes Plexo may receive in the chosen calendar period. */
+  /** Bytes Lightning may receive in the chosen calendar period. */
   dataLimit?: number
   /** Defaults to month for existing settings. Weeks start Monday in local time. */
   dataLimitPeriod?: DataLimitPeriod
@@ -639,7 +672,7 @@ export interface InitialState {
   destinationDir?: string
   defaultDestinationDir?: string
   /** This computer has no keychain to seal a proxy's password with: one typed is kept only until
-   * Plexo quits (see main/settings.ts). */
+   * Lightning quits (see main/settings.ts). */
   noKeychain?: boolean
 }
 
@@ -667,6 +700,9 @@ export interface StartHttpDownloadRequest extends StartDownloadRequestBase {
   browser?: BrowserContext
   /** Optional per-download toggle to enable downloading over phone's mobile data. */
   usePhone?: boolean
+  /** Specific phone transport network IDs (`<deviceId>`, `<deviceId>:wifi`, `<deviceId>:ethernet`)
+   * to enable when starting manually. When omitted, `usePhone` enables all eligible transports. */
+  selectedPhoneNetworkIds?: string[]
 }
 
 /** The fields of chrome.cookies.Cookie that decide where it's sent. */
@@ -706,6 +742,11 @@ export interface StartTorrentDownloadRequest extends StartDownloadRequestBase {
   infoHash: string
   /** For a torrent: the files to download, as indexes into its probe's `files`. Left out: all. */
   selectedFiles?: number[]
+  /** Opt-in to route torrent traffic over paired phone's mobile data. */
+  usePhone?: boolean
+  /** Specific phone transport network IDs (`<deviceId>`, `<deviceId>:wifi`, `<deviceId>:ethernet`)
+   * to enable when starting manually. When omitted, `usePhone` enables all eligible transports. */
+  selectedPhoneNetworkIds?: string[]
 }
 
 export interface StartTelegramDownloadRequest extends StartDownloadRequestBase {
@@ -740,7 +781,7 @@ export interface UsenetServer {
   connections: number
   /** A password is set. */
   hasPassword: boolean
-  /** Its password is kept only until Plexo quits: this computer offers no keychain to seal it
+  /** Its password is kept only until Lightning quits: this computer offers no keychain to seal it
    * with (see main/download/nzb/usenetServer.ts). */
   passwordInMemory?: boolean
   /** Its password is saved, but sealed by a keychain this session can't open (a profile from
@@ -766,6 +807,19 @@ export interface UsenetServerInput {
 // Phone network — shared between desktop UI and Stage 2 backend
 // ---------------------------------------------------------------------------
 
+/** Per-transport status reported on a paired phone. */
+export interface PhoneTransportStatusInfo {
+  transport: 'cellular' | 'wifi' | 'ethernet'
+  /** Logical network ID used in DownloadNetwork, Limits, and NetworkPreferences (`<deviceId>` for cellular, `<deviceId>:<transport>` otherwise). */
+  networkId: string
+  available: boolean
+  verified: boolean
+  reason?: string
+  publicIp?: string | null
+  /** True when Phone Wi-Fi shares the same WAN/public IP as the desktop. */
+  sameWan?: boolean
+}
+
 /** Live snapshot of a paired phone, as the UI shows it. */
 export interface PhoneDeviceInfo {
   deviceId: string
@@ -776,6 +830,8 @@ export interface PhoneDeviceInfo {
   verificationReason?: string
   cellularIp?: string | null
   wifiIp?: string | null
+  /** Individual transport statuses (cellular, wifi, ethernet) reported by the phone. */
+  transports?: PhoneTransportStatusInfo[]
   /** Bytes/s measured over the last block fetch; 0 when idle or disconnected. */
   speedBytesPerSec: number
   /** Total bytes the phone has downloaded for this desktop session. */

@@ -1,0 +1,46 @@
+diff --git a/node_modules/bittorrent-tracker/lib/client/http-tracker.js b/node_modules/bittorrent-tracker/lib/client/http-tracker.js
+index 43464e8..d489613 100644
+--- a/node_modules/bittorrent-tracker/lib/client/http-tracker.js
++++ b/node_modules/bittorrent-tracker/lib/client/http-tracker.js
+@@ -144,7 +144,8 @@ class HTTPTracker extends Tracker {
+     let res
+     let controller = abortTimeout(common.REQUEST_TIMEOUT)
+     try {
+-      res = await fetch(parsedUrl.toString(), {
++      const customFetch = this.client._proxyOpts?.fetch || fetch
++      res = await customFetch(parsedUrl.toString(), {
+         agent,
+         signal: controller.signal,
+         dispatcher: agent,
+@@ -152,9 +153,10 @@ class HTTPTracker extends Tracker {
+           'user-agent': this.client._userAgent || ''
+         }
+       })
+-      if (res.body.on) res.body.on('error', cb)
++      if (res.body && res.body.on) res.body.on('error', cb)
+     } catch (err) {
+-      if (err) return cb(err)
++      cleanup()
++      return cb(err || new Error('Tracker request failed'))
+     }
+     let data = new Uint8Array(await res.arrayBuffer())
+     cleanup()
+diff --git a/node_modules/bittorrent-tracker/lib/client/udp-tracker.js b/node_modules/bittorrent-tracker/lib/client/udp-tracker.js
+index b4ac4bd..78b218e 100644
+--- a/node_modules/bittorrent-tracker/lib/client/udp-tracker.js
++++ b/node_modules/bittorrent-tracker/lib/client/udp-tracker.js
+@@ -121,7 +121,13 @@ class UDPTracker extends Tracker {
+       if (err) return onError(err)
+ 
+       proxySocket = s
+-      socket = dgram.createSocket('udp4')
++      try {
++        socket = self.client._proxyOpts?.createUdpSocket
++          ? self.client._proxyOpts.createUdpSocket()
++          : dgram.createSocket('udp4')
++      } catch (sockErr) {
++        return onError(sockErr)
++      }
+       relay = info
+ 
+       timeout = setTimeout(() => {

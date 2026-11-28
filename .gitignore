@@ -7,3 +7,11 @@ out
 test-results
 playwright-report
 *.tsbuildinfo
+.env
+.env.*
+phone/android/.idea/
+e2e/screenshots/
+results.md
+docs/rebrand-plan.md
+*.keystore
+*.jks

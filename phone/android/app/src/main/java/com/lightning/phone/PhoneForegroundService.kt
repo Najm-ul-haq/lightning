@@ -1,4 +1,4 @@
-package com.plexo.phone
+package com.lightning.phone
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -22,10 +22,10 @@ import androidx.core.app.NotificationCompat
 class PhoneForegroundService : Service() {
 
     companion object {
-        const val CHANNEL_ID = "plexo_phone_service_channel"
+        const val CHANNEL_ID = "lightning_phone_service_channel"
         const val NOTIFICATION_ID = 1001
-        const val ACTION_START = "com.plexo.phone.action.START"
-        const val ACTION_STOP = "com.plexo.phone.action.STOP"
+        const val ACTION_START = "com.lightning.phone.action.START"
+        const val ACTION_STOP = "com.lightning.phone.action.STOP"
 
         fun start(context: Context) {
             val intent = Intent(context, PhoneForegroundService::class.java).apply {
@@ -54,7 +54,7 @@ class PhoneForegroundService : Service() {
         createNotificationChannel()
 
         val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
-        wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Plexo::DataSyncWakeLock").apply {
+        wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Lightning::DataSyncWakeLock").apply {
             setReferenceCounted(false)
         }
 
@@ -66,7 +66,7 @@ class PhoneForegroundService : Service() {
             } else {
                 WifiManager.WIFI_MODE_FULL_HIGH_PERF
             },
-            "Plexo::DataSyncWifiLock"
+            "Lightning::DataSyncWifiLock"
         ).apply {
             setReferenceCounted(false)
         }
@@ -82,7 +82,7 @@ class PhoneForegroundService : Service() {
             }
             ACTION_START -> {
                 acquireLocks()
-                val notification = buildNotification("Plexo Phone Network Active", "Fetching chunks over cellular...")
+                val notification = buildNotification("Lightning Phone Network Active", "Fetching chunks over cellular...")
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     startForeground(
                         NOTIFICATION_ID,
@@ -115,7 +115,7 @@ class PhoneForegroundService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Plexo Companion Background Service",
+                "Lightning Companion Background Service",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
                 description = "Shows status while assisting desktop downloads via cellular"

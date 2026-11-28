@@ -4,11 +4,11 @@ import { connect, type AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import type { NetworkPreferences, ProxyConfig } from '../src/shared/types'
 import type { Locator } from '@playwright/test'
-import { BLOCK, expect, test, type PlexoApp } from './fixtures'
+import { BLOCK, expect, test, type LightningApp } from './fixtures'
 
 // A network's proxy password (main/settings.ts) is sealed with the keychain in app-settings.json,
 // as the news server's is, and never sent to the window. Without a keychain (a Linux runner with
-// no keyring) a password typed is kept only until Plexo quits.
+// no keyring) a password typed is kept only until Lightning quits.
 
 const USERNAME = 'reader'
 const SECRET = 'proxy-secret-4f1c'
@@ -55,19 +55,19 @@ async function authProxy(): Promise<{
 }
 
 /** Whether this session can seal a password: the same check main makes. */
-function canSeal(plexo: PlexoApp): Promise<boolean> {
-  return plexo.electronApp.evaluate(
+function canSeal(lightning: LightningApp): Promise<boolean> {
+  return lightning.electronApp.evaluate(
     ({ safeStorage }) =>
       safeStorage.isEncryptionAvailable() &&
       !(process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text')
   )
 }
 
-const settingsFile = (plexo: PlexoApp): string => join(plexo.dirs.userData, 'app-settings.json')
+const settingsFile = (lightning: LightningApp): string => join(lightning.dirs.userData, 'app-settings.json')
 
 /** The network preferences the window was given at launch. */
-function windowPreferences(plexo: PlexoApp): Promise<NetworkPreferences> {
-  return plexo.page.evaluate(() => window.plexo.initialState.networkPreferences)
+function windowPreferences(lightning: LightningApp): Promise<NetworkPreferences> {
+  return lightning.page.evaluate(() => window.lightning.initialState.networkPreferences)
 }
 
 const proxyAt = (port: number): ProxyConfig => ({
@@ -80,43 +80,43 @@ const proxyAt = (port: number): ProxyConfig => ({
 
 test.describe('proxy passwords', () => {
   test('are saved sealed, sign in through the proxy, and are kept on relaunch', async ({
-    plexo,
+    lightning,
     serve
   }) => {
     const origin = await serve({ size: 8 * BLOCK })
     const proxy = await authProxy()
     try {
-      const sealing = await canSeal(plexo)
-      await plexo.api.updateSettings({
+      const sealing = await canSeal(lightning)
+      await lightning.api.updateSettings({
         networkPreferences: { a: { proxy: { ...proxyAt(proxy.port), password: SECRET } } }
       })
-      expect(await readFile(settingsFile(plexo), 'utf-8')).not.toContain(SECRET)
+      expect(await readFile(settingsFile(lightning), 'utf-8')).not.toContain(SECRET)
 
-      await plexo.start(origin.url(), origin.sha256)
-      await plexo.waitForHttpStatus('completed', 30_000)
+      await lightning.start(origin.url(), origin.sha256)
+      await lightning.waitForHttpStatus('completed', 30_000)
       expect(proxy.accepted()).toBeGreaterThan(0)
       expect(proxy.refused()).toBe(0)
 
       // As the window sends it when another field changes: no password, which keeps the saved one.
-      await plexo.api.updateSettings({
+      await lightning.api.updateSettings({
         networkPreferences: { a: { customName: 'Office', proxy: proxyAt(proxy.port) } }
       })
-      expect(await readFile(settingsFile(plexo), 'utf-8')).not.toContain(SECRET)
+      expect(await readFile(settingsFile(lightning), 'utf-8')).not.toContain(SECRET)
 
-      await plexo.relaunch()
-      const shown = (await windowPreferences(plexo)).a
+      await lightning.relaunch()
+      const shown = (await windowPreferences(lightning)).a
       expect(shown.customName).toBe('Office')
       expect(shown.proxy?.password).toBeUndefined()
       if (!sealing) {
-        // No keychain: it was kept only until Plexo quit.
+        // No keychain: it was kept only until Lightning quit.
         expect(shown.proxy?.hasPassword).toBeUndefined()
         return
       }
       expect(shown.proxy?.hasPassword).toBe(true)
 
       const acceptedBefore = proxy.accepted()
-      await plexo.start(origin.url(), origin.sha256, { fileName: 'again.bin' })
-      await plexo.waitForHttpStatus('completed', 30_000)
+      await lightning.start(origin.url(), origin.sha256, { fileName: 'again.bin' })
+      await lightning.waitForHttpStatus('completed', 30_000)
       expect(proxy.accepted()).toBeGreaterThan(acceptedBefore)
       expect(proxy.refused()).toBe(0)
     } finally {
@@ -125,22 +125,22 @@ test.describe('proxy passwords', () => {
   })
 
   test('saved in the clear by an older version, one is sealed at launch and still signs in', async ({
-    plexo,
+    lightning,
     serve
   }) => {
     const origin = await serve({ size: 8 * BLOCK })
     const proxy = await authProxy()
     try {
-      await plexo.quit()
+      await lightning.quit()
       await writeFile(
-        settingsFile(plexo),
+        settingsFile(lightning),
         JSON.stringify({
           networkPreferences: { a: { proxy: { ...proxyAt(proxy.port), password: SECRET } } }
         })
       )
-      await plexo.launch()
-      const saved = await readFile(settingsFile(plexo), 'utf-8')
-      if (await canSeal(plexo)) {
+      await lightning.launch()
+      const saved = await readFile(settingsFile(lightning), 'utf-8')
+      if (await canSeal(lightning)) {
         expect(saved).not.toContain(SECRET)
         expect(JSON.parse(saved).networkPreferences.a.proxy.sealedPassword).toEqual(
           expect.any(String)
@@ -149,12 +149,12 @@ test.describe('proxy passwords', () => {
         // Nothing to seal it with: kept as it was rather than lost.
         expect(JSON.parse(saved).networkPreferences.a.proxy.password).toBe(SECRET)
       }
-      const shown = (await windowPreferences(plexo)).a.proxy
+      const shown = (await windowPreferences(lightning)).a.proxy
       expect(shown?.password).toBeUndefined()
       expect(shown?.hasPassword).toBe(true)
 
-      await plexo.start(origin.url(), origin.sha256)
-      await plexo.waitForHttpStatus('completed', 30_000)
+      await lightning.start(origin.url(), origin.sha256)
+      await lightning.waitForHttpStatus('completed', 30_000)
       expect(proxy.accepted()).toBeGreaterThan(0)
       expect(proxy.refused()).toBe(0)
     } finally {
@@ -163,38 +163,38 @@ test.describe('proxy passwords', () => {
   })
 
   test('a saved password goes only to the proxy and username it was saved for', async ({
-    plexo,
+    lightning,
     serve
   }) => {
     const origin = await serve({ size: 8 * BLOCK })
     const first = await authProxy()
     const other = await authProxy()
     try {
-      await plexo.api.updateSettings({
+      await lightning.api.updateSettings({
         networkPreferences: { a: { proxy: { ...proxyAt(first.port), password: SECRET } } }
       })
       // Pointed at another proxy with the password left empty, as the form sends it: dropped.
-      await plexo.api.updateSettings({ networkPreferences: { a: { proxy: proxyAt(other.port) } } })
-      const saved = JSON.parse(await readFile(settingsFile(plexo), 'utf-8'))
+      await lightning.api.updateSettings({ networkPreferences: { a: { proxy: proxyAt(other.port) } } })
+      const saved = JSON.parse(await readFile(settingsFile(lightning), 'utf-8'))
       expect(saved.networkPreferences.a.proxy).toMatchObject({ port: other.port })
       expect(saved.networkPreferences.a.proxy.password).toBeUndefined()
       expect(saved.networkPreferences.a.proxy.sealedPassword).toBeUndefined()
 
       // Turned away for want of a password, it keeps retrying: seen once is enough.
-      const id = await plexo.start(origin.url(), origin.sha256)
+      const id = await lightning.start(origin.url(), origin.sha256)
       await expect.poll(() => other.refused(), { timeout: 15_000 }).toBeGreaterThan(0)
-      await plexo.api.pauseDownload(id)
+      await lightning.api.pauseDownload(id)
       expect(other.accepted()).toBe(0)
       expect(first.accepted()).toBe(0)
 
       // The same address written with or without IPv6 brackets is the same proxy.
-      if (await canSeal(plexo)) {
+      if (await canSeal(lightning)) {
         const at = (host: string): ProxyConfig => ({ ...proxyAt(first.port), host })
-        await plexo.api.updateSettings({
+        await lightning.api.updateSettings({
           networkPreferences: { a: { proxy: { ...at('::1'), password: SECRET } } }
         })
-        await plexo.api.updateSettings({ networkPreferences: { a: { proxy: at('[::1]') } } })
-        const kept = JSON.parse(await readFile(settingsFile(plexo), 'utf-8'))
+        await lightning.api.updateSettings({ networkPreferences: { a: { proxy: at('[::1]') } } })
+        const kept = JSON.parse(await readFile(settingsFile(lightning), 'utf-8'))
         expect(kept.networkPreferences.a.proxy.sealedPassword).toEqual(expect.any(String))
       }
     } finally {
@@ -205,41 +205,41 @@ test.describe('proxy passwords', () => {
 })
 
 test.describe('the network’s proxy form', () => {
-  test.beforeEach(async ({ plexo }) => {
-    test.skip(!(await canSeal(plexo)), 'needs a keychain to keep the password across a launch')
-    await plexo.api.updateSettings({
+  test.beforeEach(async ({ lightning }) => {
+    test.skip(!(await canSeal(lightning)), 'needs a keychain to keep the password across a launch')
+    await lightning.api.updateSettings({
       networkPreferences: { a: { proxy: { ...proxyAt(8080), password: SECRET } } }
     })
-    await plexo.relaunch()
-    expect(await savedProxy(plexo)).toMatchObject({ sealedPassword: expect.any(String) })
-    await plexo.newDownload()
+    await lightning.relaunch()
+    expect(await savedProxy(lightning)).toMatchObject({ sealedPassword: expect.any(String) })
+    await lightning.newDownload()
   })
 
   test('keeps the saved password when another field changes, and Clear removes it', async ({
-    plexo
+    lightning
   }) => {
-    const { sealedPassword } = await savedProxy(plexo)
-    const form = await openProxyForm(plexo)
+    const { sealedPassword } = await savedProxy(lightning)
+    const form = await openProxyForm(lightning)
     const password = form.getByLabel(/^Password/)
     await expect(password).toHaveValue('')
     await expect(password).toHaveAttribute('placeholder', 'Saved')
     await form.getByLabel('Name').fill('Office')
     await form.getByRole('button', { name: 'Done' }).click()
     await expect(form).toBeHidden()
-    await expect.poll(() => savedProxy(plexo)).toMatchObject({ sealedPassword })
-    const preferences = JSON.parse(await readFile(settingsFile(plexo), 'utf-8')).networkPreferences
+    await expect.poll(() => savedProxy(lightning)).toMatchObject({ sealedPassword })
+    const preferences = JSON.parse(await readFile(settingsFile(lightning), 'utf-8')).networkPreferences
     expect(preferences.a.customName).toBe('Office')
 
-    await openProxyForm(plexo)
+    await openProxyForm(lightning)
     await form.getByRole('button', { name: 'Clear saved password' }).click()
     await expect(form.getByLabel(/^Password/)).not.toHaveAttribute('placeholder', 'Saved')
     await form.getByRole('button', { name: 'Done' }).click()
     await expect(form).toBeHidden()
-    await expect.poll(() => savedProxy(plexo)).toEqual({ ...proxyAt(8080) })
+    await expect.poll(() => savedProxy(lightning)).toEqual({ ...proxyAt(8080) })
   })
 
-  test('drops the saved password when the host changes and none is typed', async ({ plexo }) => {
-    const form = await openProxyForm(plexo)
+  test('drops the saved password when the host changes and none is typed', async ({ lightning }) => {
+    const form = await openProxyForm(lightning)
     await form.getByLabel('Host / IP').fill('proxy.example.test')
     const password = form.getByLabel(/^Password/)
     await expect(password).not.toHaveAttribute('placeholder', 'Saved')
@@ -249,24 +249,24 @@ test.describe('the network’s proxy form', () => {
     await form.getByRole('button', { name: 'Done' }).click()
     await expect(form).toBeHidden()
     await expect
-      .poll(() => savedProxy(plexo))
+      .poll(() => savedProxy(lightning))
       .toEqual({ ...proxyAt(8080), host: 'proxy.example.test' })
-    expect(await readFile(settingsFile(plexo), 'utf-8')).not.toContain(SECRET)
+    expect(await readFile(settingsFile(lightning), 'utf-8')).not.toContain(SECRET)
   })
 })
 
 /** Network a's proxy as app-settings.json has it. */
-async function savedProxy(plexo: PlexoApp): Promise<Record<string, unknown>> {
-  return JSON.parse(await readFile(settingsFile(plexo), 'utf-8')).networkPreferences.a.proxy
+async function savedProxy(lightning: LightningApp): Promise<Record<string, unknown>> {
+  return JSON.parse(await readFile(settingsFile(lightning), 'utf-8')).networkPreferences.a.proxy
 }
 
 /** Opens network a's edit form from New download. */
-async function openProxyForm(plexo: PlexoApp): Promise<Locator> {
-  await plexo.page
+async function openProxyForm(lightning: LightningApp): Promise<Locator> {
+  await lightning.page
     .getByRole('button', { name: /^Configure proxy/ })
     .first()
     .click()
-  const form = plexo.page.getByRole('dialog', { name: /^Edit / })
+  const form = lightning.page.getByRole('dialog', { name: /^Edit / })
   await expect(form).toBeVisible()
   return form
 }

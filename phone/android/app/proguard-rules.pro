@@ -1,6 +1,6 @@
-# Custom ProGuard rules for Plexo Phone
+# Custom ProGuard rules for Lightning
 
--keep class com.plexo.phone.** { *; }
+-keep class com.lightning.phone.** { *; }
 -keep class okhttp3.** { *; }
 -keep class okio.** { *; }
 -dontwarn okhttp3.**

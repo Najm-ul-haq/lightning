@@ -41,6 +41,9 @@ export function useNetworkVisuals(): ResolveNetworkVisual {
     const networks = new Map<string, DownloadNetworkKind>(JSON.parse(known))
     for (const phone of phoneDevices) {
       if (!networks.has(phone.deviceId)) networks.set(phone.deviceId, 'phone')
+      for (const t of phone.transports ?? []) {
+        if (!networks.has(t.networkId)) networks.set(t.networkId, 'phone')
+      }
     }
     const colors = assignNetworkColors(networks, preferences)
     return (id, kind, osName) =>

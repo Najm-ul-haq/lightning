@@ -1,5 +1,5 @@
 /**
- * Connection state store for the Plexo phone app.
+ * Connection state store for the Lightning phone app.
  * Receives state events from the Kotlin native engine via the React Native bridge.
  * Block bytes NEVER cross this bridge — only state/metadata does.
  */
@@ -29,10 +29,16 @@ export interface PhoneState {
   wifiAcquired: boolean
   /** Whether cellular network interface was acquired. */
   cellularAcquired: boolean
+  /** Whether cellular was verified by desktop. */
+  cellularVerified: boolean
+  /** Reason for cellular verification status. */
+  cellularVerifiedReason: string | null
   /** Diagnostic reason if cellular was unavailable. */
   cellularReason: string
   /** Whether the user allows the phone to fetch on roaming. */
   allowRoaming: boolean
+  /** Whether cellular is simulated over Wi-Fi for testing. */
+  simulateCellular: boolean
   /** Current download speed from the last progress message (bytes/sec). */
   speedBytesPerSec: number
   /** Total cellular bytes fetched since app start. */
@@ -49,6 +55,7 @@ export interface PhoneState {
   setStatus: (status: ConnectionStatus) => void
   setWifiStatus: (acquired: boolean) => void
   setCellularStatus: (acquired: boolean, reason: string) => void
+  setCellularVerified: (verified: boolean, reason: string | null) => void
   setServerInfo: (info: { serverName?: string | null; serverHost?: string | null; serverPort?: number | null }) => void
   setCapabilities: (caps: {
     cellularAvailable: boolean
@@ -58,6 +65,7 @@ export interface PhoneState {
   setProgress: (speedBytesPerSec: number, cellularBytesFetched: number) => void
   setError: (message: string | null) => void
   setAllowRoaming: (allow: boolean) => void
+  setSimulateCellular: (simulate: boolean) => void
   setDailyCap: (capBytes: number) => void
   setDailyUsage: (bytes: number) => void
   updateDailyUsage: (bytes: number) => void
@@ -77,8 +85,11 @@ const initialState = {
   cellularAvailable: false,
   wifiAcquired: false,
   cellularAcquired: false,
+  cellularVerified: false,
+  cellularVerifiedReason: null,
   cellularReason: '',
   allowRoaming: false,
+  simulateCellular: false,
   speedBytesPerSec: 0,
   cellularBytesFetched: 0,
   dailyCapBytes: 0,
@@ -96,6 +107,9 @@ export const useConnectionStore = create<PhoneState>((set) => ({
 
   setCellularStatus: (cellularAcquired, cellularReason) =>
     set({ cellularAcquired, cellularAvailable: cellularAcquired, cellularReason }),
+
+  setCellularVerified: (cellularVerified, cellularVerifiedReason) =>
+    set({ cellularVerified, cellularVerifiedReason }),
 
   setServerInfo: (info) => set((s) => ({ ...s, ...info })),
 
@@ -119,6 +133,8 @@ export const useConnectionStore = create<PhoneState>((set) => ({
     })),
 
   setAllowRoaming: (allowRoaming) => set({ allowRoaming }),
+
+  setSimulateCellular: (simulateCellular) => set({ simulateCellular }),
 
   setDailyCap: (dailyCapBytes) => set({ dailyCapBytes }),
   setDailyUsage: (dailyBytesUsed) => set({ dailyBytesUsed }),

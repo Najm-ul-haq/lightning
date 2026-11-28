@@ -1,5 +1,5 @@
 /**
- * Golden fixture generator for the Plexo phone protocol.
+ * Golden fixture generator for the Lightning phone protocol.
  *
  * Run with:  node --experimental-strip-types scripts/generateFixtures.ts
  *

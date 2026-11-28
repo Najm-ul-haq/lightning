@@ -175,8 +175,8 @@ test.describe('Stage 4 A1: Phone receives blocks when desktop path is bottleneck
    */
   test(
     'Integration: phone fetches blocks even when slower than desktop (bottleneck parity)',
-    async ({}, testInfo) => {
-      testInfo.setTimeout(30_000)
+    async () => {
+      test.setTimeout(30_000)
       const FILE_SIZE = 256 * 1024 // 4 blocks of 64 KiB
       const BLOCK_SIZE = 64 * 1024
 
@@ -210,8 +210,8 @@ test.describe('Stage 4 A1: Phone receives blocks when desktop path is bottleneck
         chunkDelayMs: 20
       })
 
-      const tmpDir = await mkdtemp(join(tmpdir(), 'plexo-s4-combined-'))
-      const stagingPath = join(tmpDir, 'combined.bin.plexo')
+      const tmpDir = await mkdtemp(join(tmpdir(), 'lightning-s4-combined-'))
+      const stagingPath = join(tmpDir, 'combined.bin.lightning')
       const handle = await openFile(stagingPath, 'w')
       await handle.close()
 
@@ -333,7 +333,21 @@ test.describe('Stage 4 A1: Phone receives blocks when desktop path is bottleneck
 test.describe('Stage 4 A3: Protocol golden fixtures', () => {
   let golden: Awaited<ReturnType<typeof loadGolden>>
 
-  async function loadGolden() {
+  async function loadGolden(): Promise<{
+    meta: {
+      generatedAt: string
+      protocolVersion: number
+      constants: {
+        MIN_BLOCK_BYTES: number
+        DEFAULT_MAX_BLOCK_BYTES: number
+        MAX_MESSAGE_SIZE_BYTES: number
+        MAX_PENDING_JOBS: number
+      }
+    }
+    messages: Record<string, unknown>
+    binaryFrames: { dataFrame32: string; payload32: string }
+    hmacVectors: Array<{ secret: string; nonce: string; hmac: string }>
+  }> {
     const raw = await readFile(FIXTURES_PATH, 'utf-8')
     return JSON.parse(raw) as {
       meta: {

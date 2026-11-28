@@ -1,4 +1,4 @@
-package com.plexo.phone
+package com.lightning.phone
 
 import android.view.View
 import com.facebook.react.ReactPackage

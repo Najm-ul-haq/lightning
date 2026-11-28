@@ -1,5 +1,5 @@
 /**
- * Brand configuration for the Plexo phone app.
+ * Brand configuration for the Lightning phone app.
  * Re-exports the shared brand config from the desktop monorepo so that
  * the product name is always consistent.
  *

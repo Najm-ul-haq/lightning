@@ -21,6 +21,7 @@ import type { DownloadFile } from './downloadFile'
 import type { NzbDestination } from './nzb/nzbDestination'
 import type { TorrentDestination } from './torrent/torrentDestination'
 import type { PhoneBlockFetcher } from './phone/phoneBridge'
+import type { PhoneTunnelBridge } from './phone/phoneTunnelBridge'
 
 /**
  * How a download's bytes get fetched: HTTP streams (see httpTransfer.ts), torrent peers
@@ -116,6 +117,8 @@ export interface TransferHost {
   refreshLink?(): Promise<boolean> | undefined
   /** Optional phone block fetcher for downloading blocks via remote phone connection. */
   phoneBlockFetcher?: PhoneBlockFetcher
+  /** Optional phone TCP/UDP/DNS tunnel bridge for BitTorrent over phone mobile data. */
+  phoneTunnelBridge?: PhoneTunnelBridge
 }
 
 // Raw per-event deltas are too noisy to display (socket buffers flush in

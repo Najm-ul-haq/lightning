@@ -20,9 +20,13 @@ import { TestClient } from '../src/main/pairing/testClient'
 
 test.describe('Stage 1: Central Branding & Anti-Forbidden-Name Rule', () => {
   test('BRAND config contains all expected keys with neutral branding', () => {
-    expect(BRAND.productName).toBe('Plexo')
-    expect(BRAND.shortName).toBe('Plexo')
-    expect(BRAND.appId).toBe('is.plexo.app')
+    expect(BRAND.name).toBe('Lightning')
+    expect(BRAND.shortName).toBe('Lightning')
+    expect(BRAND.appId).toBe('com.lightning.app')
+    expect(BRAND.androidApplicationId).toBe('com.lightning.phone')
+    expect(BRAND.website).toBe('')
+    expect(BRAND.supportUrl).toBe('')
+    expect(BRAND.updateFeedUrl).toBe('')
     expect(BRAND.pairingPrompt).toBeTruthy()
   })
 
@@ -153,7 +157,7 @@ test.describe('Stage 1: Protocol Validation', () => {
       addresses: ['192.168.1.50'],
       port: 8765,
       token: 'token-abc-123',
-      serverName: 'Plexo',
+      serverName: 'Lightning',
       certFingerprint: 'abcd1234abcd'
     })
     expect(valid).not.toBeNull()
@@ -330,13 +334,13 @@ test.describe('Stage 1: Network Rules & IP Filtering', () => {
 
 test.describe('Stage 1: Self-Signed Certificate Validation & Persistence', () => {
   test('generates valid in-memory P-256 certificate and proves signature validity with X509Certificate', () => {
-    const cert = generateSelfSignedCertificate('Plexo LAN Test')
+    const cert = generateSelfSignedCertificate('Lightning LAN Test')
     expect(cert.certPem).toContain('BEGIN CERTIFICATE')
     expect(cert.keyPem).toContain('BEGIN PRIVATE KEY')
     expect(cert.fingerprint256).toMatch(/^[0-9a-f]{64}$/i)
 
     const x509 = new crypto.X509Certificate(cert.certPem)
-    expect(x509.subject).toContain('Plexo LAN Test')
+    expect(x509.subject).toContain('Lightning LAN Test')
     // OpenSSL cryptographic signature verification:
     expect(x509.verify(x509.publicKey)).toBe(true)
   })
@@ -348,11 +352,11 @@ test.describe('Stage 1: Self-Signed Certificate Validation & Persistence', () =>
     )
     try {
       // 1. Initial creation
-      const first = getOrCreateCertificate(tmpCertFile, 'Plexo Stable Test')
+      const first = getOrCreateCertificate(tmpCertFile, 'Lightning Stable Test')
       expect(first.fingerprint256).toBeTruthy()
 
       // 2. Simulated app restart: read back from storage
-      const restarted = getOrCreateCertificate(tmpCertFile, 'Plexo Stable Test')
+      const restarted = getOrCreateCertificate(tmpCertFile, 'Lightning Stable Test')
       expect(restarted.fingerprint256).toBe(first.fingerprint256)
       expect(restarted.certPem).toBe(first.certPem)
       expect(restarted.keyPem).toBe(first.keyPem)

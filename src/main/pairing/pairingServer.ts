@@ -9,7 +9,7 @@ import WebSocket, { type RawData, WebSocketServer } from 'ws'
 import {
   type CapabilitiesMessage,
   type DataFrameHeader,
-  decodeDataFrame,
+  decodeBinaryFrame,
   MAX_BLOCK_BYTES,
   MAX_MESSAGE_SIZE_BYTES,
   type ProtocolMessage,
@@ -36,7 +36,7 @@ export interface PairingServerEvents {
   'device-authenticated': (event: { deviceId: string; name: string }) => void
   'device-disconnected': (event: { deviceId: string; reason?: string }) => void
   'auth-failed': (event: { reason: string; address?: string; deviceId?: string }) => void
-  'capabilities': (event: { deviceId: string; capabilities: CapabilitiesMessage }) => void
+  capabilities: (event: { deviceId: string; capabilities: CapabilitiesMessage }) => void
   'data-frame': (event: { deviceId: string; header: DataFrameHeader; payload: Uint8Array }) => void
   message: (event: { deviceId: string; message: ProtocolMessage }) => void
 }
@@ -103,19 +103,23 @@ export function isPrivateOrLocalIp(ip: string, allowLoopback = false): boolean {
 export function getPrivateLanAddresses(): string[] {
   const result: string[] = []
   const all = networkInterfaces()
-  const physicalMatches: string[] = []
+  const wifiMatches: string[] = []
+  const ethernetMatches: string[] = []
   const otherMatches: string[] = []
 
   for (const [name, addrs] of Object.entries(all)) {
     if (!addrs) continue
-    if (/vEthernet|docker|wsl|tailscale|tap|tun|vmnet|vbox/i.test(name)) continue
+    if (/vEthernet|docker|wsl|tailscale|tap|tun|vmnet|vbox|wireguard|zerotier|hamachi/i.test(name)) continue
 
-    const isPhysicalPriority = /wi-fi|wifi|wlan|eth|ethernet|en[0-9]/i.test(name)
+    const isWifi = /wi-fi|wifi|wlan/i.test(name)
+    const isEthernet = /eth|ethernet|en[0-9]/i.test(name)
 
     for (const addr of addrs) {
       if (addr.family === 'IPv4' && !addr.internal && isPrivateOrLocalIp(addr.address, false)) {
-        if (isPhysicalPriority) {
-          physicalMatches.push(addr.address)
+        if (isWifi) {
+          wifiMatches.push(addr.address)
+        } else if (isEthernet) {
+          ethernetMatches.push(addr.address)
         } else {
           otherMatches.push(addr.address)
         }
@@ -123,7 +127,7 @@ export function getPrivateLanAddresses(): string[] {
     }
   }
 
-  result.push(...physicalMatches, ...otherMatches)
+  result.push(...wifiMatches, ...ethernetMatches, ...otherMatches)
 
   // Fallback to any private non-internal IPv4 if all were filtered
   if (result.length === 0) {
@@ -168,19 +172,23 @@ export class PairingServer extends EventEmitter {
   constructor(options: PairingServerOptions = {}) {
     super()
     this.useTls = options.useTls ?? true
-    this.certStoragePath = options.certStoragePath
     this.allowLoopback =
       options.allowLoopback ??
-      (process.env.NODE_ENV === 'test' || Boolean(process.env.PLEXO_TEST))
+      (!app?.isPackaged &&
+        (process.env.NODE_ENV === 'test' || Boolean(process.env.LIGHTNING_TEST)))
     const allowTestFallback = options.allowTestFallback ?? this.allowLoopback
     let defaultDevicePath: string | undefined
+    let defaultCertPath: string | undefined
     try {
       if (app && typeof app.getPath === 'function') {
         defaultDevicePath = join(app.getPath('userData'), 'paired-devices.json')
+        defaultCertPath = join(app.getPath('userData'), 'lan-cert.json')
       }
     } catch {
       // app not ready or in headless test environment
     }
+    this.certStoragePath =
+      options.certStoragePath ?? (this.allowLoopback ? undefined : defaultCertPath)
     const deviceStoreStoragePath =
       options.deviceStoreStoragePath ?? (this.allowLoopback ? undefined : defaultDevicePath)
     this.deviceStore =
@@ -309,14 +317,26 @@ export class PairingServer extends EventEmitter {
     })
 
     await new Promise<void>((resolve, reject) => {
-      this.httpServer!.listen(preferredPort, this.host, () => {
-        const addr = this.httpServer!.address()
-        if (typeof addr === 'object' && addr !== null) {
-          this.port = addr.port
+      const tryListen = (portToTry: number): void => {
+        const onError = (err: unknown): void => {
+          if (portToTry !== 0 && (err as NodeJS.ErrnoException).code === 'EADDRINUSE') {
+            this.httpServer!.removeListener('error', onError)
+            tryListen(0)
+            return
+          }
+          reject(err)
         }
-        resolve()
-      })
-      this.httpServer!.once('error', reject)
+        this.httpServer!.once('error', onError)
+        this.httpServer!.listen(portToTry, this.host, () => {
+          this.httpServer!.removeListener('error', onError)
+          const addr = this.httpServer!.address()
+          if (typeof addr === 'object' && addr !== null) {
+            this.port = addr.port
+          }
+          resolve()
+        })
+      }
+      tryListen(preferredPort)
     })
 
     this.cleanupTimer = setInterval(() => {
@@ -387,7 +407,7 @@ export class PairingServer extends EventEmitter {
 
     ws.on('close', (code, reason) => {
       this.clients.delete(ws)
-      if (state.deviceId) {
+      if (state.authenticated && state.deviceId && !this.getConnectedDevice(state.deviceId)) {
         this.emit('device-disconnected', {
           deviceId: state.deviceId,
           reason: reason?.toString('utf8') || `Closed code ${code}`
@@ -397,7 +417,7 @@ export class PairingServer extends EventEmitter {
 
     ws.on('error', (err) => {
       this.clients.delete(ws)
-      if (state.deviceId) {
+      if (state.authenticated && state.deviceId && !this.getConnectedDevice(state.deviceId)) {
         this.emit('device-disconnected', {
           deviceId: state.deviceId,
           reason: err.message
@@ -407,20 +427,28 @@ export class PairingServer extends EventEmitter {
   }
 
   private handleClientMessage(state: ClientConnectionState, rawData: RawData): void {
-    // Check if rawData is a binary data frame
+    // Check if rawData is a binary frame (HTTP data block or TCP/UDP tunnel frame)
     if (Buffer.isBuffer(rawData) && rawData.length >= 4) {
-      const decoded = decodeDataFrame(rawData)
+      const decoded = decodeBinaryFrame(rawData)
       if (decoded) {
         if (!state.authenticated) {
           this.sendError(state.ws, 'UNAUTHENTICATED', 'Must complete handshake first', true)
           state.ws.close(1008, 'Unauthenticated')
           return
         }
-        this.emit('data-frame', {
-          deviceId: state.deviceId!,
-          header: decoded.header,
-          payload: decoded.payload
-        })
+        if (decoded.header.type === 'data_header') {
+          this.emit('data-frame', {
+            deviceId: state.deviceId!,
+            header: decoded.header,
+            payload: decoded.payload
+          })
+        } else {
+          this.emit('tunnel-frame', {
+            deviceId: state.deviceId!,
+            header: decoded.header,
+            payload: decoded.payload
+          })
+        }
         return
       }
     }
@@ -450,6 +478,12 @@ export class PairingServer extends EventEmitter {
       }
       if (msg.type === 'auth_response') {
         this.handleAuthResponse(state, msg)
+        return
+      }
+      if (msg.type === 'capabilities') {
+        console.warn(
+          `[PairingServer] Capabilities arrived before auth completed from ${state.ip}; ignoring`
+        )
         return
       }
       this.sendError(state.ws, 'UNAUTHENTICATED', 'Must complete handshake first', true)
@@ -496,6 +530,7 @@ export class PairingServer extends EventEmitter {
         return
       }
 
+      this.closeSupersedingConnections(msg.deviceId, state.ws)
       state.authenticated = true
       this.emit('device-paired', { deviceId: msg.deviceId, name: msg.deviceName })
       this.emit('device-authenticated', { deviceId: msg.deviceId, name: msg.deviceName })
@@ -539,6 +574,7 @@ export class PairingServer extends EventEmitter {
       return
     }
 
+    this.closeSupersedingConnections(auth.info.deviceId, state.ws)
     state.authenticated = true
     state.deviceId = auth.info.deviceId
     this.emit('device-authenticated', { deviceId: auth.info.deviceId, name: auth.info.name })
@@ -575,6 +611,20 @@ export class PairingServer extends EventEmitter {
       dev.ws.send(JSON.stringify(message))
     }
     return true
+  }
+
+  private closeSupersedingConnections(deviceId: string, keepWs: WebSocket): void {
+    for (const [ws, clientState] of this.clients) {
+      if (ws !== keepWs && clientState.deviceId === deviceId) {
+        clientState.authenticated = false
+        this.clients.delete(ws)
+        try {
+          ws.close(1000, 'Superseded by newer connection')
+        } catch {
+          // Best-effort
+        }
+      }
+    }
   }
 
   private sendError(ws: WebSocket, code: string, message: string, fatal = false): void {

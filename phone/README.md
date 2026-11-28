@@ -1,6 +1,6 @@
-# Plexo Phone Companion App
+# Lightning Phone Companion App
 
-Android companion app for Plexo that downloads chunks over mobile cellular data and streams them to the desktop over local Wi-Fi.
+Android companion app for Lightning that downloads chunks over mobile cellular data and streams them to the desktop over local Wi-Fi.
 
 ## Architecture
 

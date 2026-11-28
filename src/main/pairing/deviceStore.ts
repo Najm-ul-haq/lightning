@@ -36,12 +36,13 @@ export class DeviceStore {
 
   constructor(options: { allowTestFallback?: boolean; storagePath?: string } = {}) {
     // In production, test fallback must never be allowed.
-    if (process.env.NODE_ENV === 'production' && options.allowTestFallback) {
+    if ((app?.isPackaged || process.env.NODE_ENV === 'production') && options.allowTestFallback) {
       throw new Error('Test fallback is strictly forbidden in production mode.')
     }
     this.allowTestFallback =
       options.allowTestFallback ??
-      (process.env.NODE_ENV === 'test' || Boolean(process.env.PLEXO_TEST))
+      (!app?.isPackaged &&
+        (process.env.NODE_ENV === 'test' || Boolean(process.env.LIGHTNING_TEST)))
     this.storagePath = options.storagePath
     this.loadFromDisk()
   }
@@ -86,7 +87,7 @@ export class DeviceStore {
       // safeStorage failed or threw
     }
 
-    if (!this.allowTestFallback || process.env.NODE_ENV === 'production') {
+    if (!this.allowTestFallback || app?.isPackaged || process.env.NODE_ENV === 'production') {
       throw new Error(
         'safeStorage encryption is unavailable on this system. Secure device pairing cannot proceed.'
       )
@@ -107,7 +108,7 @@ export class DeviceStore {
         return safeStorage.decryptString(raw)
       }
       if (sealed.startsWith('aes:')) {
-        if (!this.allowTestFallback || process.env.NODE_ENV === 'production') {
+        if (!this.allowTestFallback || app?.isPackaged || process.env.NODE_ENV === 'production') {
           throw new Error('Test cipher fallback forbidden in production mode.')
         }
         const raw = Buffer.from(sealed.slice(4), 'base64')

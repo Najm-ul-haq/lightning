@@ -87,6 +87,8 @@ export class PairingManager {
     certFingerprint?: string,
     ttlMs = DEFAULT_PAIRING_TTL_MS
   ): PairingSession {
+    // A user-initiated QR session resets prior rate-limit lockouts (e.g. from a revoked device's reconnect loop).
+    this.failures.clear()
     const token = crypto.randomBytes(32).toString('base64url')
     const now = Date.now()
     const expiresAt = now + ttlMs
@@ -97,7 +99,7 @@ export class PairingManager {
       port,
       token,
       certFingerprint,
-      serverName: BRAND.productName
+      serverName: BRAND.name
     }
 
     this.activeSession = {

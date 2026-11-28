@@ -1,3 +1,4 @@
+import { BRAND } from '@shared/brand'
 import { SPEED_HISTORY_SECONDS, type DownloadState } from '@shared/types'
 import { AlertTriangle, Folder } from 'lucide-react'
 import { memo, useEffect, useState } from 'react'
@@ -99,7 +100,7 @@ function BigStat({
 /** "+12 MB/s" beside the total speed for a moment after a network joins the download, or
  * "−8 MB/s" after one drops out: the moment the total changed, and why. Always rendered, so it
  * is a live region a screen reader is already watching when the text arrives; its text comes
- * and goes with useCombineFlow, and only its arrival is animated (see plexo-rise-in). */
+ * and goes with useCombineFlow, and only its arrival is animated (see lightning-rise-in). */
 function SpeedChange({
   change,
   visual,
@@ -119,7 +120,7 @@ function SpeedChange({
           className="inline-block font-mono text-[11px] leading-none font-semibold whitespace-nowrap tabular-nums"
           style={{
             color: joined ? visual.solid : 'var(--text-tertiary)',
-            animation: 'plexo-rise-in 240ms cubic-bezier(0.16, 1, 0.3, 1) both'
+            animation: 'lightning-rise-in 240ms cubic-bezier(0.16, 1, 0.3, 1) both'
           }}
         >
           <span className="sr-only">{`${visual.name} ${joined ? 'joined' : 'dropped out'}: `}</span>
@@ -192,12 +193,12 @@ export const DownloadingScreen = memo(function DownloadingScreen({
   useEffect(() => {
     if (isPaused) {
       const label = isQueued ? 'Queued' : 'Paused'
-      document.title = knownSize ? `Plexo — ${label} (${percent}%)` : `Plexo — ${label}`
+      document.title = knownSize ? `${BRAND.name} — ${label} (${percent}%)` : `${BRAND.name} — ${label}`
     } else {
-      document.title = knownSize ? `Plexo — ${percent}%` : 'Plexo — downloading'
+      document.title = knownSize ? `${BRAND.name} — ${percent}%` : `${BRAND.name} ? downloading`
     }
     return () => {
-      document.title = 'Plexo'
+      document.title = BRAND.name
     }
   }, [percent, knownSize, isPaused, isQueued])
 
@@ -457,7 +458,7 @@ export const DownloadingScreen = memo(function DownloadingScreen({
                     <TooltipContent>
                       The news server doesn’t have{' '}
                       {missingArticles === 1 ? 'this article' : 'these articles'}. Once the download
-                      is done, Plexo repairs its files with their .par2 files, if par2 is installed.
+                      is done, {BRAND.name} repairs its files with their .par2 files, if par2 is installed.
                     </TooltipContent>
                   </Tooltip>
                 </>
@@ -658,7 +659,7 @@ export const DownloadingScreen = memo(function DownloadingScreen({
                 blocks={download.kind === 'torrent' ? undefined : download.blocks}
                 usenet={download.kind === 'nzb'}
                 onSwitch={(enabled) =>
-                  void window.plexo.setDownloadNetwork(download.id, row.id, enabled)
+                  void window.lightning.setDownloadNetwork(download.id, row.id, enabled)
                 }
               />
             ))}

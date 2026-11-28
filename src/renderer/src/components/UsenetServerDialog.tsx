@@ -1,3 +1,4 @@
+import { BRAND } from '@shared/brand'
 import type { UsenetServer, UsenetServerInput } from '@shared/types'
 import { AlertTriangle, Check, Server } from 'lucide-react'
 import { useId, useState } from 'react'
@@ -64,7 +65,7 @@ export function UsenetServerButton({ host }: { host: string }): React.JSX.Elemen
         size="xs"
         aria-label={`Usenet server ${host}: change settings`}
         onClick={() => {
-          void window.plexo
+          void window.lightning
             .usenetServer()
             .then(setServer)
             .catch(() => setServer(null))
@@ -128,7 +129,7 @@ function UsenetServerForm({
     setBusy('test')
     setResult(null)
     try {
-      await window.plexo.testUsenetServer(input(), backup)
+      await window.lightning.testUsenetServer(input(), backup)
       setResult({ ok: true, text: 'Connected and signed in.' })
     } catch (error) {
       setResult({ ok: false, text: describeError(error) })
@@ -143,8 +144,8 @@ function UsenetServerForm({
     try {
       onSaved(
         await (backup
-          ? window.plexo.saveUsenetBackup(input())
-          : window.plexo.saveUsenetServer(input()))
+          ? window.lightning.saveUsenetBackup(input())
+          : window.lightning.saveUsenetServer(input()))
       )
     } catch (error) {
       setResult({ ok: false, text: describeError(error) })
@@ -264,7 +265,7 @@ function UsenetServerForm({
         </div>
         {server?.passwordInMemory && (
           <p className={hintClass}>
-            This computer has no keychain Plexo can use, so your password is kept only until Plexo
+            This computer has no keychain {BRAND.name} can use, so your password is kept only until {BRAND.name}
             quits.
           </p>
         )}

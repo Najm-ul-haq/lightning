@@ -1,3 +1,4 @@
+import { BRAND } from '@shared/brand'
 import type { UpdateState } from '@shared/types'
 import { cn } from 'cn'
 import { CircleAlert, CircleArrowUp, LoaderCircle } from 'lucide-react'
@@ -9,28 +10,33 @@ function describe({ status, version, percent, autoUpdate }: UpdateState): string
     case 'checking':
       return 'Checking for updates…'
     case 'available':
-      return `Plexo ${version} is available`
+      return `${BRAND.name} ${version} is available`
     case 'downloading':
-      return `Downloading Plexo ${version}… ${percent}%`
+      return `Downloading ${BRAND.name} ${version}… ${percent}%`
     case 'ready':
-      return `Plexo ${version} is ready — restart to update`
+      return `${BRAND.name} ${version} is ready — restart to update`
     case 'error':
-      return `Couldn’t install Plexo ${version}`
+      return `Couldn’t install ${BRAND.name} ${version}`
     default:
-      return autoUpdate ? 'Plexo updates automatically' : 'Automatic updates are off'
+      return autoUpdate
+        ? `${BRAND.name} updates automatically`
+        : 'Automatic updates are off'
   }
 }
 
 /** Where the app's own update is, at a glance. Clicking opens the update menu (see
  * main/updater.ts) — natively, so it's the same menu as the macOS app menu's. */
-export function UpdateIndicator(): React.JSX.Element {
+export function UpdateIndicator(): React.JSX.Element | null {
   const [update, setUpdate] = useState<UpdateState>({ status: 'idle', autoUpdate: true })
 
   useEffect(() => {
-    const stop = window.plexo.onUpdateState(setUpdate)
-    window.plexo.updateState().then(setUpdate, () => {})
+    if (!BRAND.updateFeedUrl) return
+    const stop = window.lightning.onUpdateState(setUpdate)
+    window.lightning.updateState().then(setUpdate, () => {})
     return stop
   }, [])
+
+  if (!BRAND.updateFeedUrl) return null
 
   const { status, percent } = update
   const label = describe(update)
@@ -52,7 +58,7 @@ export function UpdateIndicator(): React.JSX.Element {
           <button
             type="button"
             aria-label={label}
-            onClick={() => void window.plexo.showUpdateMenu()}
+            onClick={() => void window.lightning.showUpdateMenu()}
             className={cn(
               'flex h-[26px] min-w-[26px] shrink-0 cursor-default items-center justify-center gap-1.5 rounded-[6px] border-[0.5px] border-border bg-secondary px-[5px] [-webkit-app-region:no-drag]',
               status === 'available' || status === 'ready'

@@ -453,14 +453,14 @@ test.describe('Stage 3: Download Request usePhone Flag & Eligibility', () => {
 
 test.describe('Stage 3.5 A: Carry-overs from Stage 1 Security & Hardening', () => {
   test('A1: Certificate parsing, signature verification, and real WSS handshake fingerprint validation', async () => {
-    const cert = generateSelfSignedCertificate('Plexo Test CN')
+    const cert = generateSelfSignedCertificate('Lightning Test CN')
     expect(cert.certPem).toContain('BEGIN CERTIFICATE')
     expect(cert.keyPem).toContain('BEGIN PRIVATE KEY')
 
     // Parse with node:crypto X509Certificate
     const x509 = new crypto.X509Certificate(cert.certPem)
-    expect(x509.subject).toContain('CN=Plexo Test CN')
-    expect(x509.issuer).toContain('CN=Plexo Test CN')
+    expect(x509.subject).toContain('CN=Lightning Test CN')
+    expect(x509.issuer).toContain('CN=Lightning Test CN')
 
     // Verify cryptographic self-signature using the certificate's public key
     const validSig = x509.verify(x509.publicKey)
@@ -470,7 +470,7 @@ test.describe('Stage 3.5 A: Carry-overs from Stage 1 Security & Hardening', () =
     expect(cert.fingerprint256).toBe(x509.fingerprint256.replace(/:/g, '').toLowerCase())
 
     // Real TLS handshake: server with TLS and fingerprint matching
-    const tmp = await mkdtemp(join(tmpdir(), 'plexo-cert-test-'))
+    const tmp = await mkdtemp(join(tmpdir(), 'lightning-cert-test-'))
     const certStorage = join(tmp, 'test-cert.json')
     const server = new PairingServer({
       useTls: true,
@@ -506,7 +506,7 @@ test.describe('Stage 3.5 A: Carry-overs from Stage 1 Security & Hardening', () =
   })
 
   test('A2: Certificate persistence stays stable across restarts', async () => {
-    const tmp = await mkdtemp(join(tmpdir(), 'plexo-cert-restart-'))
+    const tmp = await mkdtemp(join(tmpdir(), 'lightning-cert-restart-'))
     const certStorage = join(tmp, 'cert-restart.json')
     try {
       const cert1 = getOrCreateCertificate(certStorage)
@@ -806,8 +806,8 @@ test.describe('Stage 3.5 F: Do-No-Harm Tail Handling', () => {
       chunkDelayMs: 300
     })
 
-    const tmpDir = await mkdtemp(join(tmpdir(), 'plexo-stage3-tail-'))
-    const stagingPath = join(tmpDir, 'tail.bin.plexo')
+    const tmpDir = await mkdtemp(join(tmpdir(), 'lightning-stage3-tail-'))
+    const stagingPath = join(tmpDir, 'tail.bin.lightning')
     const handle = await open(stagingPath, 'w')
     await handle.close()
 

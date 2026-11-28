@@ -1,3 +1,4 @@
+import { BRAND } from '@shared/brand'
 import { sameProxyEndpoint } from '@shared/proxy'
 import type { NetworkInterfaceKind, ProxyConfig, ProxyType } from '@shared/types'
 import { cn } from 'cn'
@@ -358,8 +359,8 @@ export function NetworkEditPopover({
                 )}
               {noKeychain && proxyType !== 'socks4' && (proxyPassword !== '' || savedPassword) && (
                 <p className="font-sans text-[10.5px] leading-snug text-muted-foreground">
-                  This computer has no keychain Plexo can use, so the password is kept only until
-                  Plexo quits.
+                  This computer has no keychain {BRAND.name} can use, so the password is kept only until
+                  {BRAND.name} quits.
                 </p>
               )}
             </div>

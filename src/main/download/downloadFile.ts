@@ -35,11 +35,15 @@ export class DownloadFile {
 
   /** Flushes the staging file before a recovery checkpoint or final publication. */
   async sync(): Promise<void> {
-    const handle = await open(this.path, 'r+')
     try {
-      await handle.sync()
-    } finally {
-      await handle.close()
+      const handle = await open(this.path, 'r+')
+      try {
+        await handle.sync()
+      } finally {
+        await handle.close()
+      }
+    } catch {
+      // Best-effort flush; if the file is busy or locked on Windows, do not throw or hang
     }
   }
 
@@ -71,7 +75,7 @@ export class DownloadFile {
       const candidateStem = candidateCharacters.join('')
       const candidate = join(directory, `${candidateStem}${suffix}${extension}`)
       if (candidate !== destinationPath) {
-        const partialExists = await lstat(`${candidate}.plexo`).then(
+        const partialExists = await lstat(`${candidate}.lightning`).then(
           () => true,
           (error: NodeJS.ErrnoException) => {
             if (error.code === 'ENOENT') return false

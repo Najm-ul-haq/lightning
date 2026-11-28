@@ -1,4 +1,4 @@
-package com.plexo.phone
+package com.lightning.phone
 
 import android.app.Application
 import com.facebook.react.PackageList

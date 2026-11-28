@@ -5,12 +5,18 @@ import type {
   CapabilitiesMessage,
   DataFrameHeader,
   JobMessage,
+  PhoneTransportKind,
   ProtocolMessage
 } from '../../../shared/protocol'
-import type { PhoneDownloadNetwork, PhoneEligibility } from '../../../shared/types'
+import type {
+  PhoneDownloadNetwork,
+  PhoneEligibility,
+  TorrentDownloadNetwork
+} from '../../../shared/types'
 import { ConnectionError } from '../../network/routes'
 import type { PairingServer } from '../../pairing/pairingServer'
 import { PhoneSchedulerLogger } from './schedulerLogger'
+import { PhoneTunnelBridge } from './phoneTunnelBridge'
 import type { Limits } from '../../network/limits'
 
 export interface PhoneFetchOptions {
@@ -31,6 +37,12 @@ export interface PhoneBlockFetcher {
   fetchBlock(options: PhoneFetchOptions): Promise<void>
 }
 
+export interface TransportVerification {
+  verified: boolean
+  reason?: string
+  publicIp?: string | null
+}
+
 export interface PhoneConnectionInfo {
   deviceId: string
   name: string
@@ -39,6 +51,30 @@ export interface PhoneConnectionInfo {
   capabilities?: CapabilitiesMessage
   verifiedCellular: boolean
   verificationReason?: string
+  transportStates?: Partial<Record<PhoneTransportKind, TransportVerification>>
+}
+
+const PHONE_TRANSPORT_SUFFIXES: readonly PhoneTransportKind[] = ['wifi', 'ethernet', 'cellular']
+
+/**
+ * Resolves a logical phone network ID (either legacy `<deviceId>` for cellular or
+ * `<deviceId>:<transport>`) into its physical device ID and Android transport kind.
+ */
+export function parsePhoneNetworkId(networkId: string): {
+  deviceId: string
+  transport: PhoneTransportKind
+} {
+  for (const transport of PHONE_TRANSPORT_SUFFIXES) {
+    const suffix = `:${transport}`
+    if (networkId.endsWith(suffix)) {
+      return { deviceId: networkId.slice(0, -suffix.length), transport }
+    }
+  }
+  return { deviceId: networkId, transport: 'cellular' }
+}
+
+export function phoneTransportNetworkId(deviceId: string, transport: PhoneTransportKind): string {
+  return transport === 'cellular' ? deviceId : `${deviceId}:${transport}`
 }
 
 export interface PhoneBridgeOptions {
@@ -58,6 +94,7 @@ const DEFAULT_BLOCK_TIMEOUT_MS = 30_000
  */
 export class PhoneBridge extends EventEmitter implements PhoneBlockFetcher {
   readonly logger: PhoneSchedulerLogger
+  readonly tunnel: PhoneTunnelBridge
   private server: PairingServer | null = null
   private phones = new Map<string, PhoneConnectionInfo>()
   private blockTimeoutMs: number
@@ -67,6 +104,7 @@ export class PhoneBridge extends EventEmitter implements PhoneBlockFetcher {
   constructor(options: PhoneBridgeOptions = {}) {
     super()
     this.logger = options.logger ?? new PhoneSchedulerLogger()
+    this.tunnel = new PhoneTunnelBridge(this)
     this.blockTimeoutMs = options.blockTimeoutMs ?? DEFAULT_BLOCK_TIMEOUT_MS
     this.desktopPublicIp = options.desktopPublicIp
     this.limits = options.limits
@@ -75,8 +113,13 @@ export class PhoneBridge extends EventEmitter implements PhoneBlockFetcher {
     }
   }
 
+  getDesktopPublicIp(): string | null {
+    return this.desktopPublicIp ?? null
+  }
+
   attachServer(server: PairingServer): void {
     this.server = server
+    this.tunnel.attachServer(server)
 
     // Seed paired devices from deviceStore (initially offline until WebSocket connects)
     for (const dev of server.deviceStore.listDevices()) {
@@ -137,6 +180,7 @@ export class PhoneBridge extends EventEmitter implements PhoneBlockFetcher {
     })
 
     server.on('device-disconnected', (event) => {
+      if (this.server?.getConnectedDevice(event.deviceId)) return
       const phone = this.phones.get(event.deviceId)
       if (phone) {
         phone.connected = false
@@ -172,17 +216,22 @@ export class PhoneBridge extends EventEmitter implements PhoneBlockFetcher {
   /**
    * Verifies if the phone is truly routing over cellular mobile data.
    */
-  verifyCellular(
-    capabilities: CapabilitiesMessage
-  ): { verified: boolean; reason?: string } {
+  verifyCellular(capabilities: CapabilitiesMessage): { verified: boolean; reason?: string } {
     if (!capabilities.cellularAvailable) {
-      return { verified: false, reason: 'Cellular data is unavailable on the phone' }
+      return {
+        verified: false,
+        reason: capabilities.cellularReason || 'Cellular data is unavailable on the phone'
+      }
     }
-    if (
-      capabilities.publicIpCellular &&
-      capabilities.publicIpWifi &&
-      capabilities.publicIpCellular === capabilities.publicIpWifi
-    ) {
+    if (!capabilities.publicIpCellular) {
+      return {
+        verified: false,
+        reason:
+          capabilities.cellularReason ||
+          'Missing public IP (both Wi-Fi and cellular public IPs required)'
+      }
+    }
+    if (capabilities.publicIpWifi && capabilities.publicIpCellular === capabilities.publicIpWifi) {
       return {
         verified: false,
         reason: 'Phone cellular and Wi-Fi public IPs match (not using mobile data)'
@@ -192,6 +241,36 @@ export class PhoneBridge extends EventEmitter implements PhoneBlockFetcher {
       return {
         verified: false,
         reason: 'Phone cellular public IP matches desktop public IP (not using mobile data)'
+      }
+    }
+    return { verified: true }
+  }
+
+  /**
+   * Verifies whether a specific phone transport ('cellular' | 'wifi' | 'ethernet')
+   * is validated and represents an independent WAN connection from the desktop.
+   */
+  verifyTransport(
+    capabilities: CapabilitiesMessage,
+    transport: PhoneTransportKind
+  ): { verified: boolean; reason?: string } {
+    if (transport === 'cellular') {
+      return this.verifyCellular(capabilities)
+    }
+    const entry = capabilities.transports?.find((t) => t.transport === transport)
+    if (!entry || !entry.available) {
+      return { verified: false, reason: entry?.reason || `Phone ${transport} is unavailable` }
+    }
+    if (!entry.validated) {
+      return { verified: false, reason: entry.reason || `Phone ${transport} has no internet access` }
+    }
+    if (!entry.publicIp) {
+      return { verified: false, reason: `Missing public IP for phone ${transport}` }
+    }
+    if (this.desktopPublicIp && entry.publicIp === this.desktopPublicIp) {
+      return {
+        verified: false,
+        reason: `Phone ${transport} shares the same public IP as desktop (same WAN)`
       }
     }
     return { verified: true }
@@ -211,9 +290,38 @@ export class PhoneBridge extends EventEmitter implements PhoneBlockFetcher {
     }
 
     phone.capabilities = capabilities
+    if (this.server?.getConnectedDevice(deviceId)) {
+      phone.connected = true
+    }
     const verification = this.verifyCellular(capabilities)
     phone.verifiedCellular = verification.verified
     phone.verificationReason = verification.reason
+
+    const prevStates = phone.transportStates ?? {}
+    const nextStates: Partial<Record<PhoneTransportKind, TransportVerification>> = {}
+    for (const transport of ['cellular', 'wifi', 'ethernet'] as const) {
+      const res = this.verifyTransport(capabilities, transport)
+      const capEntry = capabilities.transports?.find((t) => t.transport === transport)
+      const publicIp =
+        transport === 'cellular'
+          ? (capabilities.publicIpCellular ?? capEntry?.publicIp)
+          : transport === 'wifi'
+            ? (capEntry?.publicIp ?? capabilities.publicIpWifi)
+            : capEntry?.publicIp
+      nextStates[transport] = {
+        verified: res.verified,
+        reason: res.reason,
+        publicIp
+      }
+      if (prevStates[transport]?.verified && !res.verified) {
+        this.tunnel.closeTransportTunnels(
+          deviceId,
+          transport,
+          res.reason ?? `Phone ${transport} unavailable`
+        )
+      }
+    }
+    phone.transportStates = nextStates
 
     if (!verification.verified) {
       this.logger.log('ineligible', {
@@ -222,11 +330,70 @@ export class PhoneBridge extends EventEmitter implements PhoneBlockFetcher {
       })
     }
 
+    try {
+      this.server?.sendToDevice(deviceId, {
+        type: 'verification_result',
+        verified: verification.verified,
+        reason: verification.reason ?? null
+      })
+    } catch (e) {
+      console.warn(`Failed to send verification_result: ${e}`)
+    }
+
     this.emit('phone-updated', phone)
   }
 
   getPhone(deviceId: string): PhoneConnectionInfo | undefined {
     return this.phones.get(deviceId)
+  }
+
+  /**
+   * Resolves a logical phone network ID (`<deviceId>` or `<deviceId>:<transport>`)
+   * into the device info, target transport, and verification status.
+   */
+  getTransportState(networkId: string): {
+    phone: PhoneConnectionInfo | undefined
+    deviceId: string
+    transport: PhoneTransportKind
+    verified: boolean
+    reason?: string
+    publicIp?: string | null
+  } {
+    const { deviceId, transport } = parsePhoneNetworkId(networkId)
+    const phone = this.phones.get(deviceId)
+    if (!phone) {
+      return { phone: undefined, deviceId, transport, verified: false, reason: 'Phone offline' }
+    }
+    if (transport === 'cellular') {
+      return {
+        phone,
+        deviceId,
+        transport,
+        verified: phone.verifiedCellular,
+        reason: phone.verificationReason,
+        publicIp: phone.capabilities?.publicIpCellular
+      }
+    }
+    const state = phone.transportStates?.[transport]
+    return {
+      phone,
+      deviceId,
+      transport,
+      verified: Boolean(state?.verified),
+      reason: state?.reason ?? `Phone ${transport} unavailable`,
+      publicIp: state?.publicIp
+    }
+  }
+
+  /** Returns additional verified non-cellular transports (`'wifi'`, `'ethernet'`) for a phone. */
+  getVerifiedExtraTransports(deviceId: string): PhoneTransportKind[] {
+    const phone = this.phones.get(deviceId)
+    if (!phone?.connected || !phone.transportStates) return []
+    const out: PhoneTransportKind[] = []
+    for (const transport of ['wifi', 'ethernet'] as const) {
+      if (phone.transportStates[transport]?.verified) out.push(transport)
+    }
+    return out
   }
 
   listPhones(): PhoneConnectionInfo[] {
@@ -342,6 +509,103 @@ export class PhoneBridge extends EventEmitter implements PhoneBlockFetcher {
   }
 
   /**
+   * Builds a PhoneDownloadNetwork object representing a specific phone transport (`cellular` | `wifi` | `ethernet`).
+   */
+  createPhoneNetworkForTransport(
+    phone: PhoneConnectionInfo,
+    transport: PhoneTransportKind,
+    enabled = true
+  ): PhoneDownloadNetwork {
+    if (transport === 'cellular') {
+      const net = this.createPhoneNetwork(phone, enabled)
+      net.phoneTransport = 'cellular'
+      return net
+    }
+    const state = phone.transportStates?.[transport]
+    const labelSuffix = transport === 'wifi' ? 'Wi-Fi' : 'Ethernet'
+    return {
+      id: phoneTransportNetworkId(phone.deviceId, transport),
+      label: `${phone.name} (${labelSuffix})`,
+      kind: 'phone',
+      transfer: 'http',
+      enabled,
+      status: !enabled ? 'off' : !phone.connected ? 'offline' : state?.verified ? 'on' : 'failed',
+      deviceId: phone.deviceId,
+      phoneTransport: transport,
+      cellularIp: state?.publicIp ?? undefined,
+      wifiIp: phone.capabilities?.publicIpWifi ?? undefined,
+      verifiedCellular: Boolean(state?.verified),
+      bytesDownloaded: 0,
+      speedBytesPerSec: 0,
+      retries: 0
+    }
+  }
+
+  /**
+   * Builds a TorrentDownloadNetwork object representing the phone as a torrent network.
+   */
+  createPhoneTorrentNetwork(phone: PhoneConnectionInfo, enabled = true): TorrentDownloadNetwork {
+    return {
+      id: phone.deviceId,
+      label: phone.name,
+      kind: 'phone',
+      transfer: 'torrent',
+      enabled,
+      status: !enabled ? 'off' : !phone.connected ? 'offline' : 'on',
+      deviceId: phone.deviceId,
+      phoneTransport: 'cellular',
+      cellularIp: phone.capabilities?.publicIpCellular ?? undefined,
+      wifiIp: phone.capabilities?.publicIpWifi ?? undefined,
+      verifiedCellular: phone.verifiedCellular,
+      phoneState: !phone.connected
+        ? 'disconnected'
+        : phone.verifiedCellular
+          ? 'connected'
+          : 'connecting',
+      bytesDownloaded: 0,
+      speedBytesPerSec: 0,
+      bytesUploaded: 0,
+      uploadSpeedBytesPerSec: 0,
+      retries: 0
+    }
+  }
+
+  createPhoneTorrentNetworkForTransport(
+    phone: PhoneConnectionInfo,
+    transport: PhoneTransportKind,
+    enabled = true
+  ): TorrentDownloadNetwork {
+    if (transport === 'cellular') {
+      return this.createPhoneTorrentNetwork(phone, enabled)
+    }
+    const state = phone.transportStates?.[transport]
+    const labelSuffix = transport === 'wifi' ? 'Wi-Fi' : 'Ethernet'
+    return {
+      id: phoneTransportNetworkId(phone.deviceId, transport),
+      label: `${phone.name} (${labelSuffix})`,
+      kind: 'phone',
+      transfer: 'torrent',
+      enabled,
+      status: !enabled ? 'off' : !phone.connected ? 'offline' : state?.verified ? 'on' : 'failed',
+      deviceId: phone.deviceId,
+      phoneTransport: transport,
+      cellularIp: state?.publicIp ?? undefined,
+      wifiIp: phone.capabilities?.publicIpWifi ?? undefined,
+      verifiedCellular: Boolean(state?.verified),
+      phoneState: !phone.connected
+        ? 'disconnected'
+        : state?.verified
+          ? 'connected'
+          : 'error',
+      bytesDownloaded: 0,
+      speedBytesPerSec: 0,
+      bytesUploaded: 0,
+      uploadSpeedBytesPerSec: 0,
+      retries: 0
+    }
+  }
+
+  /**
    * Fetches a single block by sending a job to the phone over WebSocket.
    * Enforces no cookies/auth headers, verifies received length, enforces timeout,
    * handles backpressure, and releases the block on failure.
@@ -361,6 +625,8 @@ export class PhoneBridge extends EventEmitter implements PhoneBlockFetcher {
       onWriteWait
     } = options
 
+    const { deviceId, transport, phone, verified, reason } = this.getTransportState(networkId)
+
     if (this.isLimitExceeded(networkId)) {
       this.logger.log('limit_reached', {
         deviceId: networkId,
@@ -370,7 +636,6 @@ export class PhoneBridge extends EventEmitter implements PhoneBlockFetcher {
       throw new Error(`Data limit reached for phone ${networkId}`)
     }
 
-    const phone = this.phones.get(networkId)
     if (!phone || !phone.connected || !this.server) {
       this.logger.log('requeue_block', {
         deviceId: networkId,
@@ -380,14 +645,14 @@ export class PhoneBridge extends EventEmitter implements PhoneBlockFetcher {
       throw new ConnectionError(new Error(`Phone ${networkId} is not connected`))
     }
 
-    if (!phone.verifiedCellular) {
+    if (!verified) {
       this.logger.log('requeue_block', {
         deviceId: networkId,
         blockIndex,
-        reason: phone.verificationReason ?? 'Phone not verified on cellular'
+        reason: reason ?? `Phone ${transport} not verified`
       })
       throw new Error(
-        `Phone ${networkId} ineligible: ${phone.verificationReason ?? 'not using mobile data'}`
+        `Phone ${networkId} ineligible: ${reason ?? `not using verified ${transport}`}`
       )
     }
 
@@ -409,16 +674,79 @@ export class PhoneBridge extends EventEmitter implements PhoneBlockFetcher {
     let writtenBytes = 0
     let settled = false
 
+    const WRITE_COALESCE_BYTES = 512 * 1024
+    const WRITE_COALESCE_MS = 2
+    let gathered = 0
+    let corked = false
+    let coalesceTimer: NodeJS.Timeout | null = null
+
+    const flushWrites = (): void => {
+      if (!corked) return
+      corked = false
+      gathered = 0
+      if (coalesceTimer) {
+        clearTimeout(coalesceTimer)
+        coalesceTimer = null
+      }
+      if (!writer.closed && !writer.destroyed) {
+        writer.uncork()
+      }
+    }
+
+    const gather = (): void => {
+      if (corked || writer.closed || writer.destroyed) return
+      corked = true
+      writer.cork()
+      if (coalesceTimer) coalesceTimer.refresh()
+      else coalesceTimer = setTimeout(() => flushWrites(), WRITE_COALESCE_MS)
+    }
+
+    const closeAndFinish = (cb: () => void): void => {
+      flushWrites()
+      if (coalesceTimer) {
+        clearTimeout(coalesceTimer)
+        coalesceTimer = null
+      }
+      if (writer.closed) {
+        cb()
+      } else {
+        let finished = false
+        const invoke = (): void => {
+          if (finished) return
+          finished = true
+          clearTimeout(fallbackTimer)
+          cb()
+        }
+        const fallbackTimer = setTimeout(() => {
+          if (!writer.closed) {
+            try {
+              writer.destroy()
+            } catch (err) {
+              void err
+            }
+            invoke()
+          }
+        }, 1000)
+        writer.once('close', invoke)
+        if (writer.errored) {
+          writer.destroy()
+        } else {
+          writer.end()
+        }
+      }
+    }
+
     // Send job message without cookies or auth headers
     const jobMsg: JobMessage = {
       type: 'job',
       jobId,
       url,
       rangeStart,
-      rangeEnd
+      rangeEnd,
+      ...(transport !== 'cellular' ? { transport } : {})
     }
 
-    const sent = this.server.sendToDevice(networkId, jobMsg)
+    const sent = this.server.sendToDevice(deviceId, jobMsg)
     if (!sent) {
       this.logger.log('requeue_block', {
         deviceId: networkId,
@@ -442,6 +770,10 @@ export class PhoneBridge extends EventEmitter implements PhoneBlockFetcher {
           clearTimeout(timeoutTimer)
           timeoutTimer = null
         }
+        if (coalesceTimer) {
+          clearTimeout(coalesceTimer)
+          coalesceTimer = null
+        }
         writer.off('error', onWriterError)
         this.server?.off('data-frame', onDataFrame)
         this.server?.off('message', onMessage)
@@ -449,24 +781,38 @@ export class PhoneBridge extends EventEmitter implements PhoneBlockFetcher {
         signal.removeEventListener('abort', onAbort)
       }
 
+      const endBody = (): void => {
+        if (settled) return
+        settled = true
+        cleanup()
+        onWriteWait?.(true)
+        writer.once('finish', () => onWriteWait?.(false))
+        closeAndFinish(() => {
+          const durationMs = Math.max(1, Date.now() - startedAt)
+          const speedBytesPerSec = Math.round((receivedBytes / durationMs) * 1000)
+          this.logger.log('block_completed', {
+            deviceId: networkId,
+            blockIndex,
+            bytesReceived: receivedBytes,
+            durationMs,
+            speedBytesPerSec
+          })
+          resolve()
+        })
+      }
+
       const fail = (error: Error, reason: string): void => {
         if (settled) return
         settled = true
         cleanup()
-        try {
-          if (!writer.closed) {
-            if (writer.errored) writer.destroy()
-            else writer.end()
-          }
-        } catch {
-          // Ignored
-        }
         this.logger.log('requeue_block', {
           deviceId: networkId,
           blockIndex,
           reason
         })
-        reject(error)
+        closeAndFinish(() => {
+          reject(error)
+        })
       }
 
       const resetTimeout = (): void => {
@@ -479,20 +825,22 @@ export class PhoneBridge extends EventEmitter implements PhoneBlockFetcher {
             reason: 'Per-block timeout exceeded'
           })
           // Try sending cancel message
-          this.server?.sendToDevice(networkId, {
+          this.server?.sendToDevice(deviceId, {
             type: 'cancel',
             jobId,
             reason: 'timeout'
           })
           fail(
-            new ConnectionError(new Error(`Phone block ${blockIndex} timed out after ${this.blockTimeoutMs}ms`)),
+            new ConnectionError(
+              new Error(`Phone block ${blockIndex} timed out after ${this.blockTimeoutMs}ms`)
+            ),
             'block_timeout'
           )
         }, this.blockTimeoutMs)
       }
 
       const onDisconnect = (event: { deviceId: string; reason?: string }): void => {
-        if (event.deviceId === networkId) {
+        if (event.deviceId === deviceId) {
           this.logger.log('phone_disconnected', {
             deviceId: networkId,
             blockIndex,
@@ -508,30 +856,20 @@ export class PhoneBridge extends EventEmitter implements PhoneBlockFetcher {
 
       const onAbort = (): void => {
         if (settled) return
-        settled = true
-        cleanup()
-        this.server?.sendToDevice(networkId, {
+        this.server?.sendToDevice(deviceId, {
           type: 'cancel',
           jobId,
           reason: 'aborted'
         })
-        try {
-          if (!writer.closed) {
-            if (writer.errored) writer.destroy()
-            else writer.end()
-          }
-        } catch {
-          // Ignored
-        }
-        reject(new Error('Operation aborted'))
+        fail(new Error('Operation aborted'), 'aborted')
       }
 
-      const onDataFrame = async (event: {
+      const onDataFrame = (event: {
         deviceId: string
         header: DataFrameHeader
         payload: Uint8Array
-      }): Promise<void> => {
-        if (event.deviceId !== networkId || event.header.jobId !== jobId) return
+      }): void => {
+        if (event.deviceId !== deviceId || event.header.jobId !== jobId) return
         if (settled) return
 
         resetTimeout()
@@ -545,7 +883,7 @@ export class PhoneBridge extends EventEmitter implements PhoneBlockFetcher {
         }
 
         if (this.isLimitExceeded(networkId)) {
-          this.server?.sendToDevice(networkId, {
+          this.server?.sendToDevice(deviceId, {
             type: 'cancel',
             jobId,
             reason: 'limit_reached'
@@ -554,22 +892,30 @@ export class PhoneBridge extends EventEmitter implements PhoneBlockFetcher {
           return
         }
 
-        // Throttle backpressure
-        const delayResult = throttle(chunk.byteLength)
-        const delayMs = typeof delayResult === 'number' ? delayResult : await delayResult
-        if (typeof delayMs === 'number' && delayMs > 0) {
-          await new Promise((r) => setTimeout(r, delayMs))
-        }
+        gather()
+        const waitResult = throttle?.(chunk.byteLength)
+        const wait = typeof waitResult === 'number' ? waitResult : 0
+        const buf = Buffer.from(chunk)
+        const chunkLen = chunk.byteLength
+        const accepted = writer.write(buf, (err) => {
+          if (err) {
+            fail(err, 'write_error')
+          } else {
+            writtenBytes += chunkLen
+            onProgress(writtenBytes)
+          }
+        })
 
-        // Destination writer backpressure
-        const accepted = writer.write(Buffer.from(chunk))
-        writtenBytes += chunk.byteLength
-        onProgress(writtenBytes)
+        gathered += chunk.byteLength
+        if (!accepted || gathered >= WRITE_COALESCE_BYTES || wait > 0) {
+          flushWrites()
+        }
 
         if (!accepted) {
           onWriteWait?.(true)
-          await new Promise<void>((r) => writer.once('drain', r))
-          onWriteWait?.(false)
+          writer.once('drain', () => {
+            onWriteWait?.(settled)
+          })
         }
 
         // Check completion if expected length is known
@@ -583,26 +929,12 @@ export class PhoneBridge extends EventEmitter implements PhoneBlockFetcher {
             )
             return
           }
-
-          settled = true
-          cleanup()
-          writer.end(() => {
-            const durationMs = Math.max(1, Date.now() - startedAt)
-            const speedBytesPerSec = Math.round((receivedBytes / durationMs) * 1000)
-            this.logger.log('block_completed', {
-              deviceId: networkId,
-              blockIndex,
-              bytesReceived: receivedBytes,
-              durationMs,
-              speedBytesPerSec
-            })
-            resolve()
-          })
+          endBody()
         }
       }
 
       const onMessage = (event: { deviceId: string; message: ProtocolMessage }): void => {
-        if (event.deviceId !== networkId) return
+        if (event.deviceId !== deviceId) return
         const msg = event.message
 
         if (msg.type === 'error' && msg.jobId === jobId) {
@@ -610,6 +942,13 @@ export class PhoneBridge extends EventEmitter implements PhoneBlockFetcher {
             new Error(`Phone job error: [${msg.code}] ${msg.message}`),
             `phone_error: ${msg.code}`
           )
+          return
+        }
+
+        if (msg.type === 'complete' && msg.jobId === jobId) {
+          if (!settled) {
+            endBody()
+          }
           return
         }
 
@@ -623,7 +962,7 @@ export class PhoneBridge extends EventEmitter implements PhoneBlockFetcher {
             lastCellularFetched = msg.cellularBytesFetched
             this.recordUsage(networkId, delta)
             if (this.isLimitExceeded(networkId)) {
-              this.server?.sendToDevice(networkId, {
+              this.server?.sendToDevice(deviceId, {
                 type: 'cancel',
                 jobId,
                 reason: 'limit_reached'

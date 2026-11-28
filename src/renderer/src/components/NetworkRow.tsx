@@ -398,31 +398,41 @@ export function NetworkRow({
   const proxy = preference?.proxy
   const isProxyActive = Boolean(proxy?.enabled && proxy.host)
   const rounded = Math.round(sharePercent)
-  const shareLabel = group.bytesDownloaded === 0 ? '0%' : rounded === 0 ? '<1%' : `${rounded}%`
+  const isPhoneUnsupported =
+    group.kind === 'phone' &&
+    Boolean(group.error?.startsWith('Not available for') || (usenet && !group.bytesDownloaded))
+  const shareLabel = isPhoneUnsupported
+    ? '—'
+    : group.bytesDownloaded === 0
+      ? '0%'
+      : rounded === 0
+        ? '<1%'
+        : `${rounded}%`
   const noun = group.transfer === 'torrent' ? 'peer' : usenet ? 'connection' : 'stream'
   return (
     <>
       <div
         role="row"
-        className={`${rowClass} border-t-[0.5px] border-[var(--border-subtle)] py-[11px]`}
+        className={`${rowClass} border-t-[0.5px] border-[var(--border-subtle)] py-[11px] ${isPhoneUnsupported ? 'opacity-50' : ''}`}
       >
         <div
           role="cell"
-          aria-label={hasError ? 'Error' : isActive ? 'Active' : 'Idle'}
+          aria-label={isPhoneUnsupported ? 'Not available' : hasError ? 'Error' : isActive ? 'Active' : 'Idle'}
           className="ml-5 size-2 rounded-full"
           style={{
-            background: hasError ? DANGER : visual.solid,
-            animation: isActive ? 'plexo-glow 1.8s infinite' : undefined,
-            opacity: isActive || hasError ? 1 : 0.65
+            background: isPhoneUnsupported ? 'var(--icon-muted)' : hasError ? DANGER : visual.solid,
+            animation: !isPhoneUnsupported && isActive ? 'lightning-glow 1.8s infinite' : undefined,
+            opacity: isPhoneUnsupported ? 0.4 : isActive || hasError ? 1 : 0.65
           }}
         />
         <div role="cell" className="flex min-w-0 items-center gap-[6px]">
           <Checkbox
-            checked={group.enabled}
-            onCheckedChange={(checked) => onSwitch(checked)}
+            checked={!isPhoneUnsupported && group.enabled}
+            disabled={isPhoneUnsupported}
+            onCheckedChange={(checked) => !isPhoneUnsupported && onSwitch(checked)}
             aria-label={`Use ${visual.name}`}
             className="shrink-0 data-checked:border-transparent"
-            style={group.enabled ? { background: visual.solid, color: visual.onSolid } : undefined}
+            style={!isPhoneUnsupported && group.enabled ? { background: visual.solid, color: visual.onSolid } : undefined}
           />
           <TruncatedText
             text={visual.name}
@@ -460,6 +470,28 @@ export function NetworkRow({
                 {expanded ? '▲' : '▼'}
               </span>
             </Button>
+          )}
+          {group.kind === 'phone' && group.status === 'on' && (
+            <ColorBadge
+              bg={visual.bg}
+              border={visual.border}
+              text={visual.text}
+              className="h-[15px] rounded-[3px] px-[5px] py-px font-mono text-[8.5px] font-semibold tracking-[0.06em] uppercase"
+            >
+              {(() => {
+                const base =
+                  group.phoneTransport === 'wifi'
+                    ? 'Phone Wi-Fi'
+                    : group.phoneTransport === 'ethernet'
+                      ? 'Phone Ethernet'
+                      : 'Mobile data'
+                if (group.transfer !== 'torrent') return base
+                if (group.phoneState === 'routed') return `${base} · Routed`
+                if (group.phoneState === 'connecting') return 'Connecting'
+                if (group.phoneState === 'reconnecting') return 'Reconnecting'
+                return base
+              })()}
+            </ColorBadge>
           )}
           {group.status !== 'on' && (
             <Tooltip disabled={!group.error}>

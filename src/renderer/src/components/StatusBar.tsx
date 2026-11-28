@@ -8,12 +8,12 @@ import { useFormatSpeedLimit } from '../hooks/useFormatSpeed'
 import { useDownloadSchedule } from '../hooks/useDownloadSchedule'
 import { ScreenFooter } from './ScreenFooter'
 import { ThemeToggle } from './ThemeToggle'
+import { UpdateIndicator } from './UpdateIndicator'
 import { Switch } from './ui/switch'
 import { ToggleGroup, ToggleGroupItem } from './ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip'
-import { UpdateIndicator } from './UpdateIndicator'
 
-const isMac = window.plexo.platform === 'darwin'
+const isMac = window.lightning.platform === 'darwin'
 const SETTINGS_SHORTCUT = isMac ? '⌘,' : 'Ctrl+,'
 /** MB/s or Mbps for every speed in the app; sits with the theme toggle as a view preference. */
 function SpeedUnitToggle(): React.JSX.Element {
@@ -84,7 +84,6 @@ export function StatusBar(): React.JSX.Element {
       {message && <span className="truncate">{message}</span>}
       {/* Controls, most-flipped first: the edge holds the set-once view preferences. */}
       <div className="flex shrink-0 items-center gap-3">
-        <UpdateIndicator />
         <Tooltip>
           <TooltipTrigger
             render={
@@ -128,6 +127,7 @@ export function StatusBar(): React.JSX.Element {
           </TooltipContent>
         </Tooltip>
         <ThemeToggle />
+        <UpdateIndicator />
         <Tooltip>
           <TooltipTrigger
             render={
